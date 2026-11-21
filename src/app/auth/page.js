@@ -1,10 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { AnimatedShinyText } from "@/components/ui/animated-shiny-text";
-import { SparklesText } from "@/components/ui/sparkles-text"
+import { SparklesText } from "@/components/ui/sparkles-text";
+import { supabase } from "@/lib/supabase";
 
 export default function AuthPage() {
+  const router = useRouter();
 
   // Toggle between 'register' ("Join Us") and 'login' ("Log in")
   const [mode, setMode] = useState("register");
@@ -18,6 +21,29 @@ export default function AuthPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [feedback, setFeedback] = useState(null); // { type: 'success' | 'error', message: string }
+
+  // --------------------------------------------------------------------------
+  // 1. LISTEN FOR ACTIVE SESSION & REDIRECT TO DASHBOARD
+  // --------------------------------------------------------------------------
+  useEffect(() => {
+    // If already logged in, redirect straight to dashboard
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session) {
+        router.push("/dashboard");
+      }
+    });
+
+    // Listen for auth state changes (e.g. after Google OAuth return)
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session) {
+        router.push("/dashboard");
+      }
+    });
+
+    return () => subscription?.unsubscribe();
+  }, [router]);
 
   // --------------------------------------------------------------------------
   // 2. BACKEND API CALL (/auth/api)
@@ -47,6 +73,18 @@ export default function AuthPage() {
           type: "success",
           message: data.message || "Operation completed successfully!",
         });
+
+        // If login was successful, redirect to /dashboard!
+        if (mode === "login" || data.session) {
+          setTimeout(() => {
+            router.push("/dashboard");
+          }, 700);
+        } else if (data.message && !data.message.includes("verification")) {
+          // If registration succeeded without requiring email confirmation
+          setTimeout(() => {
+            router.push("/dashboard");
+          }, 1000);
+        }
       } else {
         setFeedback({
           type: "error",
@@ -60,6 +98,26 @@ export default function AuthPage() {
       });
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  // Google OAuth sign-in via Supabase
+  const handleGoogleAuth = async () => {
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: `${typeof window !== "undefined" ? window.location.origin : ""}/dashboard`,
+        },
+      });
+      if (error) {
+        setFeedback({ type: "error", message: error.message });
+      }
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: "Failed to connect to Google authentication.",
+      });
     }
   };
 
@@ -376,7 +434,7 @@ export default function AuthPage() {
           {/* Google Authentication Button */}
           <button
             type="button"
-            onClick={() => alert("Connecting to Google authentication...")}
+            onClick={handleGoogleAuth}
             className="w-full bg-white hover:bg-slate-50 active:bg-slate-100 border border-slate-200 text-slate-700 py-3.5 rounded-xl font-medium text-sm sm:text-base flex items-center justify-center gap-3 transition-colors shadow-xs cursor-pointer"
           >
             {/* Google colored G logo */}
