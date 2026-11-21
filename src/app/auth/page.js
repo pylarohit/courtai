@@ -29,7 +29,7 @@ export default function AuthPage() {
     // If already logged in, redirect straight to dashboard
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session) {
-        router.push("/dashboard");
+        router.push("/main/dashboard");
       }
     });
 
@@ -38,7 +38,7 @@ export default function AuthPage() {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
       if (session) {
-        router.push("/dashboard");
+        router.push("/main/dashboard");
       }
     });
 
@@ -74,15 +74,15 @@ export default function AuthPage() {
           message: data.message || "Operation completed successfully!",
         });
 
-        // If login was successful, redirect to /dashboard!
+        // If login was successful, redirect to /main/dashboard!
         if (mode === "login" || data.session) {
           setTimeout(() => {
-            router.push("/dashboard");
+            router.push("/main/dashboard");
           }, 700);
         } else if (data.message && !data.message.includes("verification")) {
           // If registration succeeded without requiring email confirmation
           setTimeout(() => {
-            router.push("/dashboard");
+            router.push("/main/dashboard");
           }, 1000);
         }
       } else {
@@ -107,7 +107,7 @@ export default function AuthPage() {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: `${typeof window !== "undefined" ? window.location.origin : ""}/dashboard`,
+          redirectTo: `${typeof window !== "undefined" ? window.location.origin : ""}/main/dashboard`,
         },
       });
       if (error) {

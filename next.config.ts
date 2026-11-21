@@ -12,6 +12,20 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  async redirects() {
+    return [
+      {
+        source: "/dashboard",
+        destination: "/main/dashboard",
+        permanent: false,
+      },
+      {
+        source: "/main",
+        destination: "/main/dashboard",
+        permanent: false,
+      },
+    ];
+  },
 };
 
 export default nextConfig;
