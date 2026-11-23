@@ -5,22 +5,101 @@ import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 
 export default function DashboardPage() {
-  const [userName, setUserName] = useState("Rohit Pyla");
+  const [userName, setUserName] = useState("Counsel");
+  const [stats, setStats] = useState({
+    totalCases: 0,
+    pendingCases: 0,
+    completedCases: 0,
+    upcomingHearingsCount: 0,
+    nextHearingText: "None Scheduled",
+    nextHearingCourt: "No pending hearings",
+  });
+  const [recentCases, setRecentCases] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  // --------------------------------------------------------------------------
+  // 1. FETCH LIVE STATS & RECENT RECORDS FROM SUPABASE
+  // --------------------------------------------------------------------------
+  const loadDashboardData = async () => {
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (user) {
+        setUserName(
+          user.user_metadata?.full_name ||
+          user.user_metadata?.name ||
+          "Counsel"
+        );
+      }
+
+      // Fetch Case counts
+      const { data: cases } = await supabase
+        .from("case_records")
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      const totalCases = cases?.length || 0;
+      const pendingCases = cases?.filter((c) => c.status === "pending").length || 0;
+      const completedCases = cases?.filter((c) => c.status === "completed").length || 0;
+      setRecentCases(cases?.slice(0, 3) || []);
+
+      // Fetch Next Hearing
+      const { data: hearings } = await supabase
+        .from("hearing_dates")
+        .select("*")
+        .order("hearing_date", { ascending: true })
+        .limit(1);
+
+      let nextHearingText = "None Scheduled";
+      let nextHearingCourt = "Add to Hearing Diary";
+
+      if (hearings && hearings.length > 0) {
+        const nextH = hearings[0];
+        const dateObj = new Date(nextH.hearing_date);
+        nextHearingText = !isNaN(dateObj)
+          ? dateObj.toLocaleDateString("en-GB", { day: "2-digit", month: "short" })
+          : "Scheduled";
+        nextHearingCourt = `${nextH.court} • ${nextH.courtroom || "Hall 1"}`;
+      }
+
+      setStats({
+        totalCases,
+        pendingCases,
+        completedCases,
+        upcomingHearingsCount: hearings?.length || 0,
+        nextHearingText,
+        nextHearingCourt,
+      });
+    } catch (err) {
+      console.error("Error loading dashboard data:", err);
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   useEffect(() => {
-    async function loadUser() {
-      try {
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
-        if (user?.user_metadata?.name || user?.user_metadata?.full_name) {
-          setUserName(user.user_metadata.name || user.user_metadata.full_name);
-        }
-      } catch (e) {
-        console.error(e);
-      }
-    }
-    loadUser();
+    loadDashboardData();
+
+    // Setup real-time listener for live updates across tables
+    const channel = supabase
+      .channel("dashboard_realtime")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "case_records" },
+        () => loadDashboardData()
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "hearing_dates" },
+        () => loadDashboardData()
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, []);
 
   return (
@@ -37,7 +116,7 @@ export default function DashboardPage() {
             Welcome back, {userName}!
           </h2>
           <p className="text-blue-100 mt-2.5 text-xs sm:text-sm leading-relaxed">
-            Upload lengthy court judgments in PDF format. The AI automatically generates summaries, extracts key arguments, identifies IPC/CrPC citations, and tracks client case records.
+            Real-time court intelligence platform. Summarize judgments, extract citations, track client case files, and manage your courtroom calendar with Supabase.
           </p>
           
           {/* Action Buttons */}
@@ -46,7 +125,7 @@ export default function DashboardPage() {
               href="/main/cases"
               className="px-5 py-2.5 bg-white text-blue-700 hover:bg-blue-50 rounded-xl font-bold text-xs sm:text-sm shadow-md transition-all cursor-pointer"
             >
-              📁 View Client Cases (6)
+              📁 View Client Cases ({stats.totalCases})
             </Link>
             <Link
               href="/main/hearings"
@@ -68,22 +147,26 @@ export default function DashboardPage() {
         <div className="absolute -bottom-12 -left-12 w-64 h-64 bg-sky-300/20 rounded-full blur-3xl pointer-events-none" />
       </div>
 
-      {/* 4 Feature Metrics */}
+      {/* 4 Feature Metrics - Real-time from Supabase */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
         <Link
           href="/main/cases"
           className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-xs cursor-pointer hover:border-blue-500 transition-all block"
         >
           <span className="text-xs font-medium text-slate-500">Total Client Cases</span>
-          <p className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">6</p>
-          <span className="text-[11px] text-blue-600 font-semibold mt-1 block">View Records →</span>
+          <p className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">
+            {isLoading ? "..." : stats.totalCases}
+          </p>
+          <span className="text-[11px] text-blue-600 font-semibold mt-1 block">Live Case Records →</span>
         </Link>
         <Link
           href="/main/cases"
           className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-xs cursor-pointer hover:border-amber-500 transition-all block"
         >
           <span className="text-xs font-medium text-slate-500">Pending Matters</span>
-          <p className="text-2xl sm:text-3xl font-bold text-amber-600 mt-1">3</p>
+          <p className="text-2xl sm:text-3xl font-bold text-amber-600 mt-1">
+            {isLoading ? "..." : stats.pendingCases}
+          </p>
           <span className="text-[11px] text-amber-500 font-semibold mt-1 block">⏳ Active in Court</span>
         </Link>
         <Link
@@ -91,115 +174,103 @@ export default function DashboardPage() {
           className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-xs cursor-pointer hover:border-emerald-500 transition-all block"
         >
           <span className="text-xs font-medium text-slate-500">Completed Cases</span>
-          <p className="text-2xl sm:text-3xl font-bold text-emerald-600 mt-1">3</p>
-          <span className="text-[11px] text-emerald-600 font-semibold mt-1 block">✓ Final Orders Granted</span>
+          <p className="text-2xl sm:text-3xl font-bold text-emerald-600 mt-1">
+            {isLoading ? "..." : stats.completedCases}
+          </p>
+          <span className="text-[11px] text-emerald-600 font-semibold mt-1 block">✓ Disposed / Final</span>
         </Link>
         <Link
           href="/main/hearings"
           className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-xs cursor-pointer hover:border-rose-500 transition-all block"
         >
           <span className="text-xs font-medium text-slate-500">Next Hearing</span>
-          <p className="text-2xl sm:text-3xl font-bold text-rose-600 mt-1">Tomorrow</p>
-          <span className="text-[11px] text-rose-500 font-semibold mt-1 block">High Court Bench 4</span>
+          <p className="text-2xl sm:text-3xl font-bold text-rose-600 mt-1">
+            {isLoading ? "..." : stats.nextHearingText}
+          </p>
+          <span className="text-[11px] text-rose-500 font-semibold mt-1 block truncate">
+            {stats.nextHearingCourt}
+          </span>
         </Link>
       </div>
 
-      {/* Recent Judgments & Upload Zone */}
+      {/* Recent Cases & Quick Upload Zone */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         
-        {/* 2-Cols: Recent Processed Judgments */}
+        {/* 2-Cols: Recent Case Records */}
         <div className="lg:col-span-2 bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs">
           <div className="flex items-center justify-between pb-4 border-b border-slate-100">
             <div>
-              <h3 className="font-bold text-slate-900 text-base sm:text-lg">Recent Court Judgments</h3>
-              <p className="text-xs text-slate-400 mt-0.5">Automated AI summaries, citations, and legal ratios</p>
+              <h3 className="font-bold text-slate-900 text-base sm:text-lg">Recent Client Case Records</h3>
+              <p className="text-xs text-slate-400 mt-0.5">Real-time synchronized with Supabase</p>
             </div>
             <Link
-              href="/main/library"
+              href="/main/cases"
               className="text-xs font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
             >
-              View All (48) →
+              View All ({stats.totalCases}) →
             </Link>
           </div>
 
           <div className="divide-y divide-slate-100">
-            {/* Case Item 1 */}
-            <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-sm shrink-0 mt-0.5">
-                  PDF
-                </div>
-                <div>
-                  <h4 className="text-xs sm:text-sm font-bold text-slate-900 hover:text-blue-600 cursor-pointer">
-                    Ramesh Kumar v. State of Karnataka & Anr.
-                  </h4>
-                  <div className="flex flex-wrap items-center gap-2 mt-1">
-                    <span className="text-[10px] bg-slate-100 text-slate-600 font-semibold px-2 py-0.5 rounded">
-                      Sec. 302, 34 IPC
-                    </span>
-                    <span className="text-[10px] text-slate-400">Client: Rajesh Varma</span>
-                    <span className="text-[10px] text-emerald-600 font-semibold">● Summary Generated</span>
-                  </div>
-                </div>
+            {recentCases.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-400">
+                No client cases logged yet. Click &quot;+ Add New Case&quot; to begin.
               </div>
-              <Link
-                href="/main/library"
-                className="px-3.5 py-1.5 rounded-xl bg-slate-50 hover:bg-blue-50 hover:text-blue-600 border border-slate-200 text-xs font-semibold text-slate-700 transition-colors shrink-0 self-start sm:self-auto cursor-pointer"
-              >
-                Read Summary
-              </Link>
-            </div>
-
-            {/* Case Item 2 */}
-            <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center font-bold text-sm shrink-0 mt-0.5">
-                  PDF
-                </div>
-                <div>
-                  <h4 className="text-xs sm:text-sm font-bold text-slate-900 hover:text-blue-600 cursor-pointer">
-                    A.K. Sharma Infrastructure Ltd. v. Union of India
-                  </h4>
-                  <div className="flex flex-wrap items-center gap-2 mt-1">
-                    <span className="text-[10px] bg-slate-100 text-slate-600 font-semibold px-2 py-0.5 rounded">
-                      Arbitration Act Sec. 34
-                    </span>
-                    <span className="text-[10px] text-slate-400">Client: Adani Logistics</span>
-                    <span className="text-[10px] text-emerald-600 font-semibold">● Arguments Extracted</span>
+            ) : (
+              recentCases.map((c) => (
+                <div key={c.id} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-sm shrink-0 mt-0.5 border border-blue-100">
+                      ⚖️
+                    </div>
+                    <div>
+                      <h4 className="text-xs sm:text-sm font-bold text-slate-900 hover:text-blue-600 cursor-pointer">
+                        {c.case_title}
+                      </h4>
+                      <div className="flex flex-wrap items-center gap-2 mt-1">
+                        <span className="text-[10px] bg-slate-100 text-slate-600 font-semibold px-2 py-0.5 rounded font-mono">
+                          {c.case_number}
+                        </span>
+                        <span className="text-[10px] text-slate-500">Client: {c.client_name}</span>
+                        <span className={`text-[10px] font-semibold ${c.status === "completed" ? "text-emerald-600" : "text-amber-600"}`}>
+                          ● {c.status}
+                        </span>
+                      </div>
+                    </div>
                   </div>
+                  <Link
+                    href="/main/cases"
+                    className="px-3.5 py-1.5 rounded-xl bg-slate-50 hover:bg-blue-50 hover:text-blue-600 border border-slate-200 text-xs font-semibold text-slate-700 transition-colors shrink-0 self-start sm:self-auto cursor-pointer"
+                  >
+                    View Details
+                  </Link>
                 </div>
-              </div>
-              <Link
-                href="/main/library"
-                className="px-3.5 py-1.5 rounded-xl bg-slate-50 hover:bg-blue-50 hover:text-blue-600 border border-slate-200 text-xs font-semibold text-slate-700 transition-colors shrink-0 self-start sm:self-auto cursor-pointer"
-              >
-                View Points
-              </Link>
-            </div>
+              ))
+            )}
           </div>
         </div>
 
-        {/* 1-Col: Quick Upload & Actions */}
+        {/* 1-Col: Quick Advisor Actions */}
         <div className="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs flex flex-col justify-between">
           <div>
-            <h3 className="font-bold text-slate-900 text-base">Quick Upload Judgment</h3>
-            <p className="text-xs text-slate-400 mt-1">Drop court judgment PDF for AI processing</p>
+            <h3 className="font-bold text-slate-900 text-base">Legal AI Advisor</h3>
+            <p className="text-xs text-slate-400 mt-1">Analyze judgments, extract citations & prep arguments</p>
 
             <Link
-              href="/main/library"
+              href="/main/advisor"
               className="mt-4 border-2 border-dashed border-blue-200 hover:border-blue-500 rounded-2xl p-6 text-center bg-blue-50/40 hover:bg-blue-50 transition-colors cursor-pointer group block"
             >
               <div className="w-10 h-10 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center mx-auto mb-2 group-hover:scale-110 transition-transform">
-                📄
+                🤖
               </div>
-              <p className="text-xs font-bold text-blue-900">Click to Browse or Drag PDF</p>
-              <p className="text-[10px] text-slate-400 mt-1">Supports up to 250 MB judgment orders</p>
+              <p className="text-xs font-bold text-blue-900">Launch Interactive Advisor</p>
+              <p className="text-[10px] text-slate-400 mt-1">Voice record, judgment summaries & citations</p>
             </Link>
           </div>
 
           <div className="mt-5 pt-4 border-t border-slate-100">
             <p className="text-[11px] text-slate-500">
-              🔒 All uploaded court judgments are processed confidentially in accordance with legal privilege standards.
+              🔒 Real-time sync with Supabase and Gemini Flash AI models.
             </p>
           </div>
         </div>

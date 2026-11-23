@@ -13,8 +13,9 @@ export default function MainLayout({ children }) {
   const [user, setUser] = useState(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [caseCount, setCaseCount] = useState(0);
 
-  // Authentication & session detection
+  // Authentication & session detection + real-time case count
   useEffect(() => {
     async function loadUser() {
       try {
@@ -29,7 +30,30 @@ export default function MainLayout({ children }) {
       }
     }
 
+    async function loadCaseCount() {
+      try {
+        const { count, error } = await supabase
+          .from("case_records")
+          .select("*", { count: "exact", head: true });
+        if (!error && typeof count === "number") {
+          setCaseCount(count);
+        }
+      } catch (e) {
+        console.error("Error loading case count:", e);
+      }
+    }
+
     loadUser();
+    loadCaseCount();
+
+    const channel = supabase
+      .channel("sidebar_realtime")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "case_records" },
+        () => loadCaseCount()
+      )
+      .subscribe();
 
     const {
       data: { subscription },
@@ -41,7 +65,10 @@ export default function MainLayout({ children }) {
       }
     });
 
-    return () => subscription?.unsubscribe();
+    return () => {
+      subscription?.unsubscribe();
+      supabase.removeChannel(channel);
+    };
   }, [router]);
 
   const handleSignOut = async () => {
@@ -172,7 +199,7 @@ export default function MainLayout({ children }) {
               <span>Case Records</span>
             </div>
             <span className="text-[10px] bg-blue-500/20 text-blue-300 font-mono font-bold px-1.5 py-0.5 rounded">
-              6
+              {caseCount}
             </span>
           </Link>
 
