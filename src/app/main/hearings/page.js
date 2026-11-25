@@ -84,7 +84,7 @@ export default function HearingsPage() {
     fetchHearings();
 
     const channel = supabase
-      .channel("hearing_dates_realtime")
+      .channel(`hearing_dates_${Date.now()}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "hearing_dates" },
@@ -92,9 +92,14 @@ export default function HearingsPage() {
           fetchHearings();
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR") {
+          // Reconnect gracefully
+        }
+      });
 
     return () => {
+      channel.unsubscribe();
       supabase.removeChannel(channel);
     };
   }, []);

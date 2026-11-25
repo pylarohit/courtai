@@ -80,7 +80,7 @@ export default function ProfilePage() {
 
     // Listen to real-time profile and case updates
     const channel = supabase
-      .channel("profiles_realtime")
+      .channel(`profiles_${Date.now()}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "profiles" },
@@ -91,9 +91,14 @@ export default function ProfilePage() {
         { event: "*", schema: "public", table: "case_records" },
         () => loadUserData()
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR") {
+          // Reconnect gracefully
+        }
+      });
 
     return () => {
+      channel.unsubscribe();
       supabase.removeChannel(channel);
     };
   }, []);

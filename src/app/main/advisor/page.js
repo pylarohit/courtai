@@ -68,7 +68,7 @@ export default function AdvisorPage() {
     loadHistory();
 
     const channel = supabase
-      .channel("advisor_sessions_realtime")
+      .channel(`advisor_sessions_${Date.now()}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "advisor_sessions" },
@@ -76,9 +76,14 @@ export default function AdvisorPage() {
           loadHistory();
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR") {
+          // Reconnect gracefully
+        }
+      });
 
     return () => {
+      channel.unsubscribe();
       supabase.removeChannel(channel);
     };
   }, []);

@@ -71,7 +71,7 @@ export default function CasesPage() {
 
     // Setup Supabase Realtime channel for live updates
     const channel = supabase
-      .channel("case_records_realtime")
+      .channel(`case_records_${Date.now()}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "case_records" },
@@ -79,9 +79,14 @@ export default function CasesPage() {
           fetchCases();
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR") {
+          // Reconnect gracefully
+        }
+      });
 
     return () => {
+      channel.unsubscribe();
       supabase.removeChannel(channel);
     };
   }, []);

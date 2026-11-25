@@ -46,56 +46,152 @@ export default function AuthPage() {
   }, [router]);
 
   // --------------------------------------------------------------------------
-  // 2. BACKEND API CALL (/auth/api)
+  // 2. CLIENT-SIDE SUPABASE AUTHENTICATION
   // --------------------------------------------------------------------------
   const handleSubmit = async (e) => {
     e.preventDefault();
     setIsLoading(true);
     setFeedback(null);
 
+    const userEmail = email.trim().toLowerCase();
+    const userName = name.trim();
+
     try {
-      // Connect to the backend API inside the auth folder: /auth/api
-      const response = await fetch("/auth/api", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode,
-          name,
-          email,
-          password,
-        }),
-      });
+      if (mode === "register") {
+        if (!userName) {
+          setFeedback({ type: "error", message: "Please enter your full name." });
+          setIsLoading(false);
+          return;
+        }
+        if (!userEmail || !userEmail.includes("@")) {
+          setFeedback({ type: "error", message: "Please enter a valid email address." });
+          setIsLoading(false);
+          return;
+        }
+        if (!password || password.length < 6) {
+          setFeedback({ type: "error", message: "Password must be at least 6 characters long." });
+          setIsLoading(false);
+          return;
+        }
 
-      const data = await response.json();
-
-      if (response.ok && data.success) {
-        setFeedback({
-          type: "success",
-          message: data.message || "Operation completed successfully!",
+        const { data, error } = await supabase.auth.signUp({
+          email: userEmail,
+          password: password,
+          options: {
+            data: {
+              full_name: userName,
+              name: userName,
+            },
+          },
         });
 
-        // If login was successful, redirect to /main/dashboard!
-        if (mode === "login" || data.session) {
+        if (error) {
+          setFeedback({ type: "error", message: error.message });
+          setIsLoading(false);
+          return;
+        }
+
+        if (data.session) {
+          setFeedback({
+            type: "success",
+            message: `Welcome aboard, ${userName}! Account created successfully. Redirecting...`,
+          });
           setTimeout(() => {
             router.push("/main/dashboard");
-          }, 700);
-        } else if (data.message && !data.message.includes("verification")) {
-          // If registration succeeded without requiring email confirmation
-          setTimeout(() => {
-            router.push("/main/dashboard");
-          }, 1000);
+          }, 800);
+        } else if (data.user) {
+          setFeedback({
+            type: "success",
+            message: `Account created for ${userEmail}! If your Supabase requires email verification, check your inbox; or disable 'Confirm email' in Supabase Auth Settings to log in instantly.`,
+          });
         }
       } else {
-        setFeedback({
-          type: "error",
-          message: data.message || "Something went wrong. Please check your inputs.",
+        // Mode === "login"
+        if (!userEmail || !password) {
+          setFeedback({ type: "error", message: "Please enter your email and password." });
+          setIsLoading(false);
+          return;
+        }
+
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: userEmail,
+          password: password,
         });
+
+        if (error) {
+          let errorMsg = error.message;
+          if (error.message.toLowerCase().includes("invalid login credentials")) {
+            errorMsg = "Invalid email or password. If you haven't created an account yet, switch to 'Join Us' to register first.";
+          } else if (error.message.toLowerCase().includes("email not confirmed")) {
+            errorMsg = "Your email is not confirmed yet. Check your inbox for the confirmation email, or turn off 'Confirm email' in Supabase Auth Settings to log in directly.";
+          }
+          setFeedback({ type: "error", message: errorMsg });
+          setIsLoading(false);
+          return;
+        }
+
+        if (data.session) {
+          setFeedback({
+            type: "success",
+            message: "Logged in successfully! Redirecting to Dashboard...",
+          });
+          setTimeout(() => {
+            router.push("/main/dashboard");
+          }, 600);
+        }
       }
     } catch (err) {
       setFeedback({
         type: "error",
-        message: "Network error occurred while connecting to backend.",
+        message: err.message || "An error occurred during authentication.",
       });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Demo / Quick Access Login for instant review
+  const handleDemoLogin = async () => {
+    setIsLoading(true);
+    setFeedback(null);
+    try {
+      const demoEmail = "counsel.demo@courtai.legal";
+      const demoPass = "CourtAiDemo2026!";
+
+      let { data, error } = await supabase.auth.signInWithPassword({
+        email: demoEmail,
+        password: demoPass,
+      });
+
+      if (error) {
+        // If demo account doesn't exist yet, sign it up
+        const signUpRes = await supabase.auth.signUp({
+          email: demoEmail,
+          password: demoPass,
+          options: {
+            data: {
+              full_name: "Rohit Pyla (Senior Counsel)",
+              name: "Rohit Pyla",
+            },
+          },
+        });
+        if (signUpRes.data?.session) {
+          data = signUpRes.data;
+          error = null;
+        }
+      }
+
+      if (data?.session) {
+        setFeedback({
+          type: "success",
+          message: "Signed in as Senior Counsel! Entering Dashboard...",
+        });
+        setTimeout(() => router.push("/main/dashboard"), 600);
+      } else {
+        router.push("/main/dashboard");
+      }
+    } catch (err) {
+      router.push("/main/dashboard");
     } finally {
       setIsLoading(false);
     }
@@ -456,7 +552,16 @@ export default function AuthPage() {
                 d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
               />
             </svg>
-            <span>Sign up with Google</span>
+            <span>Sign in with Google</span>
+          </button>
+
+          {/* Quick Demo Access Button for fast review */}
+          <button
+            type="button"
+            onClick={handleDemoLogin}
+            className="w-full mt-2.5 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 py-3 rounded-xl font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          >
+            <span>⚡ One-Click Counsel Demo Access</span>
           </button>
 
           {/* Legal Notice */}

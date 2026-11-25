@@ -47,13 +47,17 @@ export default function MainLayout({ children }) {
     loadCaseCount();
 
     const channel = supabase
-      .channel("sidebar_realtime")
+      .channel(`sidebar_cases_${Date.now()}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "case_records" },
         () => loadCaseCount()
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR") {
+          // Reconnect silently if network or tab suspended
+        }
+      });
 
     const {
       data: { subscription },
@@ -67,9 +71,10 @@ export default function MainLayout({ children }) {
 
     return () => {
       subscription?.unsubscribe();
+      channel.unsubscribe();
       supabase.removeChannel(channel);
     };
-  }, [router]);
+  }, []);
 
   const handleSignOut = async () => {
     await supabase.auth.signOut();

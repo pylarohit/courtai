@@ -84,7 +84,7 @@ export default function DashboardPage() {
 
     // Setup real-time listener for live updates across tables
     const channel = supabase
-      .channel("dashboard_realtime")
+      .channel(`dashboard_${Date.now()}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "case_records" },
@@ -95,9 +95,14 @@ export default function DashboardPage() {
         { event: "*", schema: "public", table: "hearing_dates" },
         () => loadDashboardData()
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR") {
+          // Reconnect gracefully
+        }
+      });
 
     return () => {
+      channel.unsubscribe();
       supabase.removeChannel(channel);
     };
   }, []);

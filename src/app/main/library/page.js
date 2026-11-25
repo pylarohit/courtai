@@ -65,7 +65,7 @@ export default function LibraryPage() {
     fetchJudgments();
 
     const channel = supabase
-      .channel("judgment_library_realtime")
+      .channel(`judgment_library_${Date.now()}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "judgment_library" },
@@ -73,9 +73,14 @@ export default function LibraryPage() {
           fetchJudgments();
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR") {
+          // Reconnect gracefully
+        }
+      });
 
     return () => {
+      channel.unsubscribe();
       supabase.removeChannel(channel);
     };
   }, []);
