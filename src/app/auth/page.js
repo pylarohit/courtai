@@ -150,53 +150,6 @@ export default function AuthPage() {
     }
   };
 
-  // Demo / Quick Access Login for instant review
-  const handleDemoLogin = async () => {
-    setIsLoading(true);
-    setFeedback(null);
-    try {
-      const demoEmail = "counsel.demo@courtai.legal";
-      const demoPass = "CourtAiDemo2026!";
-
-      let { data, error } = await supabase.auth.signInWithPassword({
-        email: demoEmail,
-        password: demoPass,
-      });
-
-      if (error) {
-        // If demo account doesn't exist yet, sign it up
-        const signUpRes = await supabase.auth.signUp({
-          email: demoEmail,
-          password: demoPass,
-          options: {
-            data: {
-              full_name: "Rohit Pyla (Senior Counsel)",
-              name: "Rohit Pyla",
-            },
-          },
-        });
-        if (signUpRes.data?.session) {
-          data = signUpRes.data;
-          error = null;
-        }
-      }
-
-      if (data?.session) {
-        setFeedback({
-          type: "success",
-          message: "Signed in as Senior Counsel! Entering Dashboard...",
-        });
-        setTimeout(() => router.push("/main/dashboard"), 600);
-      } else {
-        router.push("/main/dashboard");
-      }
-    } catch (err) {
-      router.push("/main/dashboard");
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
   // Google OAuth sign-in via Supabase
   const handleGoogleAuth = async () => {
     try {
@@ -553,15 +506,6 @@ export default function AuthPage() {
               />
             </svg>
             <span>Sign in with Google</span>
-          </button>
-
-          {/* Quick Demo Access Button for fast review */}
-          <button
-            type="button"
-            onClick={handleDemoLogin}
-            className="w-full mt-2.5 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 py-3 rounded-xl font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
-          >
-            <span>⚡ One-Click Counsel Demo Access</span>
           </button>
 
           {/* Legal Notice */}
