@@ -217,6 +217,8 @@ Use this exact schema:
   "authenticityStatus": "Verified / Unverified / Fictional / Unknown",
   "parties": {
     "appellantOrPetitioner": "Name of Petitioner / Appellant",
+    "clientPhone": "Phone number or mobile of client/petitioner if mentioned in document/vakalatnama/cause title, otherwise empty string \"\"",
+    "clientEmail": "Email address of client if mentioned, otherwise empty string \"\"",
     "respondentOrAccused": "Name of Respondent / State / Accused",
     "counselForPetitioner": ["Counsel name"],
     "counselForRespondent": ["Counsel name"]
@@ -418,6 +420,8 @@ Use this exact schema:
         authenticityStatus: "Verified",
         parties: {
           appellantOrPetitioner: "Petitioner / Appellant",
+          clientPhone: "",
+          clientEmail: "",
           respondentOrAccused: "State / Respondent",
           counselForPetitioner: ["Learned Senior Counsel"],
           counselForRespondent: ["Learned Standing Counsel"],
@@ -728,7 +732,13 @@ export async function GET() {
         court: hInfo.court || row.court,
         bench: hInfo.bench || row.bench,
         judgmentDate: hInfo.judgmentDate || row.judgmentDate,
-        parties: hInfo.parties || row.parties,
+        parties: {
+          ...(hInfo.parties || row.parties || {}),
+          clientPhone: (hInfo.parties && hInfo.parties.clientPhone) || (row.parties && row.parties.clientPhone) || "",
+          clientEmail: (hInfo.parties && hInfo.parties.clientEmail) || (row.parties && row.parties.clientEmail) || "",
+        },
+        clientPhone: (hInfo.parties && hInfo.parties.clientPhone) || (row.parties && row.parties.clientPhone) || "",
+        clientEmail: (hInfo.parties && hInfo.parties.clientEmail) || (row.parties && row.parties.clientEmail) || "",
         legalPointsToTake: hInfo.legalPointsToTake || row.legalPointsToTake || [],
         nextHearingDate: hInfo.nextHearingDate || row.nextHearingDate || "Not mentioned in document",
         caseRelatedSections: hInfo.caseRelatedSections || hInfo.statutes || row.caseRelatedSections || row.statutes || [],
@@ -747,3 +757,53 @@ export async function GET() {
     return NextResponse.json({ success: false, error: err.message, data: [] });
   }
 }
+
+// ----------------------------------------------------------------------------
+// DELETE: Remove an advisor session record from Supabase
+// ----------------------------------------------------------------------------
+export async function DELETE(request) {
+  try {
+    const { searchParams } = new URL(request.url);
+    let id = searchParams.get("id");
+
+    if (!id) {
+      try {
+        const body = await request.json();
+        id = body?.id;
+      } catch {
+        // body not present
+      }
+    }
+
+    if (!id) {
+      return NextResponse.json(
+        { success: false, message: "Missing session ID to delete." },
+        { status: 400 }
+      );
+    }
+
+    const { error } = await supabase
+      .from("advisor_sessions")
+      .delete()
+      .eq("id", id);
+
+    if (error) {
+      return NextResponse.json(
+        { success: false, message: error.message },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({
+      success: true,
+      message: "Advisor session deleted successfully.",
+      id,
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { success: false, message: err.message || "Failed to delete advisor session." },
+      { status: 500 }
+    );
+  }
+}
+

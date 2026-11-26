@@ -127,6 +127,26 @@ export default function AdvisorPage() {
   const [historyList, setHistoryList] = useState([]);
   const [isHistoryLoading, setIsHistoryLoading] = useState(true);
 
+  // Case Record integration state
+  const [isCaseRecordModalOpen, setIsCaseRecordModalOpen] = useState(false);
+  const [isAddingCaseRecord, setIsAddingCaseRecord] = useState(false);
+  const [isCaseAddedSuccess, setIsCaseAddedSuccess] = useState(false);
+  const [missingFieldsList, setMissingFieldsList] = useState([]);
+  const [caseRecordForm, setCaseRecordForm] = useState({
+    caseTitle: "",
+    caseNumber: "",
+    clientName: "",
+    clientPhone: "",
+    clientEmail: "",
+    court: "Supreme Court of India / High Court",
+    category: "Criminal Appeal",
+    status: "pending",
+    nextHearingDate: "",
+    bench: "Assigned Bench",
+    stage: "Under Proceedings",
+    summary: "",
+  });
+
   // Suggested Prompts pool
   const promptPresets = [
     [
@@ -166,8 +186,154 @@ export default function AdvisorPage() {
     }
   };
 
+  // --------------------------------------------------------------------------
+  // 1b. LOAD CASE FROM URL PARAMS (when coming from Cases Page "View Case")
+  // --------------------------------------------------------------------------
+  const loadCaseFromParams = async () => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const paramCaseNum = params.get("caseNumber");
+    const paramTitle = params.get("title");
+    const paramCaseId = params.get("caseId");
+
+    if (!paramCaseNum && !paramTitle && !paramCaseId) return;
+
+    try {
+      // 1. Fetch latest case_record FIRST so we have the absolute latest edits!
+      let caseRec = null;
+      if (paramCaseId && !paramCaseId.startsWith("local-") && !paramCaseId.startsWith("CASE-")) {
+        const { data } = await supabase
+          .from("case_records")
+          .select("*")
+          .eq("id", paramCaseId)
+          .limit(1);
+        if (data && data.length > 0) caseRec = data[0];
+      }
+      if (!caseRec && paramCaseNum) {
+        const { data } = await supabase
+          .from("case_records")
+          .select("*")
+          .eq("case_number", paramCaseNum.trim())
+          .limit(1);
+        if (data && data.length > 0) caseRec = data[0];
+      }
+      if (!caseRec && paramTitle) {
+        const { data } = await supabase
+          .from("case_records")
+          .select("*")
+          .eq("case_title", paramTitle.trim())
+          .limit(1);
+        if (data && data.length > 0) caseRec = data[0];
+      }
+
+      // 2. Try finding corresponding advisor_sessions (matching by title)
+      let advData = null;
+      const searchTitle = caseRec?.case_title || paramTitle;
+      if (searchTitle) {
+        const { data } = await supabase
+          .from("advisor_sessions")
+          .select("*")
+          .eq("title", searchTitle)
+          .order("created_at", { ascending: false })
+          .limit(1);
+        if (data && data.length > 0) advData = data[0];
+      }
+
+      if (advData) {
+        const summaryParsed = parseSummary(advData.summary);
+        const hInfo = advData.hearing_info || {};
+
+        // Merge latest caseRec values OVER advData so edited fields are instantly visible!
+        const effectiveTitle = caseRec?.case_title || advData.title;
+        const effectiveCaseNum = caseRec?.case_number || advData.caseNumber || hInfo.caseNumber || "Not specified";
+        const effectiveCourt = caseRec?.court || advData.court || hInfo.court || "Supreme Court of India / High Court";
+        const effectiveBench = caseRec?.bench || advData.bench || hInfo.bench || "Assigned Bench";
+        const effectiveCategory = caseRec?.category || advData.category || "General Litigation";
+        const effectiveStatus = caseRec?.status || advData.status || "pending";
+        const effectiveStage = caseRec?.stage || hInfo.stage || "Under Proceedings";
+        const effectivePhone = caseRec?.client_phone || hInfo.parties?.clientPhone || advData.clientPhone || "";
+        const effectiveEmail = caseRec?.client_email || hInfo.parties?.clientEmail || advData.clientEmail || "";
+        const effectiveClient = caseRec?.client_name || advData.parties?.appellantOrPetitioner || hInfo.parties?.appellantOrPetitioner || "Petitioner";
+        const effectiveHearing = caseRec?.next_hearing_date || advData.nextHearingDate || hInfo.nextHearingDate || "Not mentioned in document";
+
+        const normalized = {
+          ...advData,
+          summary: summaryParsed,
+          title: effectiveTitle,
+          caseNumber: effectiveCaseNum,
+          court: effectiveCourt,
+          bench: effectiveBench,
+          category: effectiveCategory,
+          status: effectiveStatus,
+          stage: effectiveStage,
+          clientPhone: effectivePhone,
+          clientEmail: effectiveEmail,
+          judgmentDate: caseRec?.filing_date || advData.judgmentDate || hInfo.judgmentDate || "Not specified",
+          parties: {
+            ...(advData.parties || hInfo.parties || {}),
+            appellantOrPetitioner: effectiveClient,
+            clientPhone: effectivePhone,
+            clientEmail: effectiveEmail,
+          },
+          nextHearingDate: effectiveHearing,
+          evidence: advData.evidence || hInfo.evidence || [],
+          legalPointsToTake: advData.legalPointsToTake || hInfo.legalPointsToTake || [],
+          caseRelatedSections: advData.caseRelatedSections || hInfo.caseRelatedSections || advData.statutes || hInfo.statutes || [],
+          statutes: advData.statutes || hInfo.statutes || [],
+          similarJudgments: advData.similar_judgments || advData.similarJudgments || [],
+          confidence: advData.confidence || hInfo.confidence || {},
+          documentType: advData.documentType || hInfo.documentType || "Judgment",
+          authenticityStatus: advData.authenticityStatus || hInfo.authenticityStatus || "Verified",
+        };
+
+        setActiveResult(normalized);
+        setIsCaseAddedSuccess(true);
+        if (normalized.nextHearingDate && normalized.nextHearingDate !== "Not mentioned in document") {
+          setSelectedHearingDate(normalized.nextHearingDate);
+        }
+        return;
+      }
+
+      // 3. Fallback: if no advisor session found but caseRec exists:
+      if (caseRec) {
+        const normalized = {
+          id: caseRec.id,
+          title: caseRec.case_title,
+          caseNumber: caseRec.case_number,
+          court: caseRec.court,
+          bench: caseRec.bench || "Assigned Bench",
+          category: caseRec.category || "General Litigation",
+          judgmentDate: caseRec.filing_date,
+          status: caseRec.status,
+          stage: caseRec.stage,
+          clientPhone: caseRec.client_phone || "",
+          clientEmail: caseRec.client_email || "",
+          parties: {
+            appellantOrPetitioner: caseRec.client_name,
+            clientPhone: caseRec.client_phone || "",
+            clientEmail: caseRec.client_email || "",
+            respondentOrAccused: "Respondent / State",
+          },
+          nextHearingDate: caseRec.next_hearing_date || "Not mentioned in document",
+          summary: parseSummary(caseRec.summary || "Case intelligence record imported from Case Records."),
+          caseRelatedSections: [],
+          legalPointsToTake: [
+            `Case registered under category "${caseRec.category}" at ${caseRec.court}.`,
+            `Client represented: ${caseRec.client_name}.`,
+            `Proceedings status: ${caseRec.status === "completed" ? "Completed / Disposed" : "Pending / Under Proceedings"} (${caseRec.stage || "Under Proceedings"}).`,
+          ],
+        };
+        setActiveResult(normalized);
+        setIsCaseAddedSuccess(true);
+      }
+    } catch (err) {
+      console.warn("Could not load case from params:", err);
+    }
+  };
+
   useEffect(() => {
     loadHistory();
+    loadCaseFromParams();
 
     const channel = supabase
       .channel(`advisor_sessions_${Date.now()}`)
@@ -283,6 +449,8 @@ export default function AdvisorPage() {
         setActiveResult(resultRecord);
         setHearingSaveSuccess(false);
         setForceManualDate(false);
+        setIsCaseAddedSuccess(false);
+        setIsCaseRecordModalOpen(false);
         if (resultRecord.nextHearingDate && resultRecord.nextHearingDate !== "Not mentioned in document") {
           setSelectedHearingDate(resultRecord.nextHearingDate);
         } else {
@@ -308,6 +476,9 @@ export default function AdvisorPage() {
   const handleOpenHistoryCard = (item) => {
     const summaryParsed = parseSummary(item.summary);
     const hInfo = item.hearing_info || {};
+    const itemParties = item.parties || hInfo.parties || {};
+    const phone = item.clientPhone || itemParties.clientPhone || hInfo.clientPhone || "";
+    const email = item.clientEmail || itemParties.clientEmail || hInfo.clientEmail || "";
 
     const normalized = {
       ...item,
@@ -316,7 +487,13 @@ export default function AdvisorPage() {
       court: item.court || hInfo.court || "Supreme Court of India / High Court",
       bench: item.bench || hInfo.bench || "Assigned Bench",
       judgmentDate: item.judgmentDate || hInfo.judgmentDate || "Not specified",
-      parties: item.parties || hInfo.parties || {},
+      clientPhone: phone,
+      clientEmail: email,
+      parties: {
+        ...itemParties,
+        clientPhone: phone,
+        clientEmail: email,
+      },
       evidence: item.evidence || hInfo.evidence || [],
       legalPointsToTake: item.legalPointsToTake || hInfo.legalPointsToTake || [],
       nextHearingDate: item.nextHearingDate || hInfo.nextHearingDate || "Not mentioned in document",
@@ -332,6 +509,9 @@ export default function AdvisorPage() {
     setActiveResult(normalized);
     setHearingSaveSuccess(false);
     setForceManualDate(false);
+    setIsCaseAddedSuccess(false);
+    setIsCaseRecordModalOpen(false);
+    checkExistingCaseRecord(normalized.caseNumber, normalized.title);
     if (normalized.nextHearingDate && normalized.nextHearingDate !== "Not mentioned in document") {
       setSelectedHearingDate(normalized.nextHearingDate);
     } else {
@@ -344,6 +524,365 @@ export default function AdvisorPage() {
 
   const handleCloseResult = () => {
     setActiveResult(null);
+  };
+
+  // --------------------------------------------------------------------------
+  // 4b. DELETE HISTORY CARD
+  // --------------------------------------------------------------------------
+  const handleDeleteHistoryCard = async (e, id) => {
+    if (e && e.stopPropagation) e.stopPropagation();
+
+    if (!id) return;
+
+    if (!window.confirm("Are you sure you want to delete this case analysis from history?")) {
+      return;
+    }
+
+    // Optimistic removal from UI state
+    setHistoryList((prev) => prev.filter((item) => item.id !== id));
+    if (activeResult?.id === id) {
+      setActiveResult(null);
+    }
+
+    try {
+      // 1. Delete from Supabase client directly
+      await supabase.from("advisor_sessions").delete().eq("id", id);
+
+      // 2. Also call API route to ensure server-side deletion
+      await fetch(`/api/advisor?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+    } catch (err) {
+      console.error("Failed to delete advisor history record:", err);
+    }
+  };
+
+  // --------------------------------------------------------------------------
+  // 4c. CASE RECORDS INTEGRATION
+  // --------------------------------------------------------------------------
+  const checkExistingCaseRecord = async (caseNum, caseTitle) => {
+    try {
+      let query = supabase.from("case_records").select("*");
+      if (caseNum && typeof caseNum === "string" && !caseNum.toLowerCase().includes("not specified") && caseNum.length >= 3) {
+        query = query.eq("case_number", caseNum.trim());
+      } else if (caseTitle && typeof caseTitle === "string" && caseTitle.length >= 3) {
+        query = query.eq("case_title", caseTitle.trim());
+      } else {
+        return;
+      }
+
+      const { data, error } = await query.limit(1);
+
+      if (!error && data && data.length > 0) {
+        setIsCaseAddedSuccess(true);
+        const cr = data[0];
+        // LIVE OVERLAY: Instantly update activeResult with the latest edited details from case_records!
+        setActiveResult((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            title: cr.case_title || prev.title,
+            caseNumber: cr.case_number || prev.caseNumber,
+            court: cr.court || prev.court,
+            bench: cr.bench || prev.bench,
+            category: cr.category || prev.category,
+            status: cr.status || prev.status,
+            stage: cr.stage || prev.stage,
+            clientPhone: cr.client_phone || prev.clientPhone || "",
+            clientEmail: cr.client_email || prev.clientEmail || "",
+            nextHearingDate: cr.next_hearing_date || prev.nextHearingDate,
+            parties: {
+              ...(prev.parties || {}),
+              appellantOrPetitioner: cr.client_name || prev.parties?.appellantOrPetitioner,
+              clientPhone: cr.client_phone || prev.parties?.clientPhone || "",
+              clientEmail: cr.client_email || prev.parties?.clientEmail || "",
+            },
+          };
+        });
+      }
+    } catch (e) {
+      console.warn("checkExistingCaseRecord notice:", e);
+    }
+  };
+
+  const isValueMissing = (val) => {
+    if (!val || typeof val !== "string") return true;
+    const s = val.trim().toLowerCase();
+    return (
+      s === "" ||
+      s === "not specified" ||
+      s === "not specified in the provided document" ||
+      s === "not mentioned" ||
+      s === "not mentioned in document" ||
+      s === "unknown" ||
+      s === "awaited" ||
+      s === "n/a"
+    );
+  };
+
+  const checkMissingCaseDetails = (res) => {
+    if (!res) return { hasMissing: true, missingFields: ["caseTitle", "clientName", "caseNumber"] };
+
+    const rawClient = res.parties?.appellantOrPetitioner || "";
+    const rawCaseNum = res.caseNumber || "";
+    const rawTitle = res.title || "";
+
+    const missing = [];
+    if (isValueMissing(rawTitle)) missing.push("caseTitle");
+    if (isValueMissing(rawClient)) missing.push("clientName");
+    if (isValueMissing(rawCaseNum)) missing.push("caseNumber");
+
+    return {
+      hasMissing: missing.length > 0,
+      missingFields: missing,
+    };
+  };
+
+  const handleAddToCaseRecordsClick = async () => {
+    if (!activeResult) return;
+
+    const { hasMissing, missingFields } = checkMissingCaseDetails(activeResult);
+
+    const cleanField = (v) => (isValueMissing(v) ? "" : v.trim());
+
+    const clientName = cleanField(activeResult.parties?.appellantOrPetitioner);
+    const clientPhone = cleanField(activeResult.parties?.clientPhone || activeResult.clientPhone);
+    const clientEmail = cleanField(activeResult.parties?.clientEmail || activeResult.clientEmail);
+    const caseNumber = cleanField(activeResult.caseNumber);
+    const caseTitle = cleanField(activeResult.title) || "Case Intelligence Brief";
+    const courtName = cleanField(activeResult.court) || "Supreme Court of India / High Court";
+    const benchName = cleanField(activeResult.bench) || "Assigned Bench";
+    const hearingDate =
+      activeResult.nextHearingDate &&
+      activeResult.nextHearingDate !== "Not mentioned in document" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(activeResult.nextHearingDate)
+        ? activeResult.nextHearingDate
+        : "";
+
+    const formData = {
+      caseTitle,
+      caseNumber,
+      clientName,
+      clientPhone,
+      clientEmail,
+      court: courtName,
+      category: activeResult.category || "Criminal Appeal",
+      status: "pending",
+      nextHearingDate: hearingDate,
+      bench: benchName,
+      stage: "Under Proceedings",
+      summary: getSummarySnippet(activeResult.summary),
+    };
+
+    setCaseRecordForm(formData);
+    setMissingFieldsList(missingFields);
+
+    if (hasMissing) {
+      // Missing details: open modal to ask the user right there
+      setIsCaseRecordModalOpen(true);
+    } else {
+      // All required details are present: AUTOMATICALLY ADD TO CASE RECORDS!
+      await executeSaveToCaseRecords(formData);
+    }
+  };
+
+  // --------------------------------------------------------------------------
+  // 4d. OPEN EDIT CASE DETAILS MODAL
+  // --------------------------------------------------------------------------
+  const handleOpenEditModal = () => {
+    if (!activeResult) return;
+    const cleanField = (v) => (isValueMissing(v) ? "" : v.trim());
+
+    const clientName = cleanField(activeResult.parties?.appellantOrPetitioner);
+    const clientPhone = cleanField(activeResult.parties?.clientPhone || activeResult.clientPhone);
+    const clientEmail = cleanField(activeResult.parties?.clientEmail || activeResult.clientEmail);
+    const caseNumber = cleanField(activeResult.caseNumber);
+    const caseTitle = cleanField(activeResult.title) || "Case Intelligence Brief";
+    const courtName = cleanField(activeResult.court) || "Supreme Court of India / High Court";
+    const benchName = cleanField(activeResult.bench) || "Assigned Bench";
+    const hearingDate =
+      activeResult.nextHearingDate &&
+      activeResult.nextHearingDate !== "Not mentioned in document" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(activeResult.nextHearingDate)
+        ? activeResult.nextHearingDate
+        : "";
+
+    setCaseRecordForm({
+      caseTitle,
+      caseNumber,
+      clientName,
+      clientPhone,
+      clientEmail,
+      court: courtName,
+      category: activeResult.category || "General Litigation",
+      status: activeResult.status || "pending",
+      nextHearingDate: hearingDate,
+      bench: benchName,
+      stage: activeResult.stage || "Under Proceedings",
+      summary: getSummarySnippet(activeResult.summary),
+    });
+    setMissingFieldsList([]);
+    setIsCaseRecordModalOpen(true);
+  };
+
+  const executeSaveToCaseRecords = async (formData) => {
+    setIsAddingCaseRecord(true);
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      const insertPayload = {
+        user_id: user?.id || null,
+        client_name: (formData.clientName || "Client").trim(),
+        client_phone: formData.clientPhone?.trim() || null,
+        client_email: formData.clientEmail?.trim() || null,
+        case_title: (formData.caseTitle || "Court Case").trim(),
+        case_number: (formData.caseNumber || "Awaited").trim(),
+        court: formData.court || "Supreme Court of India / High Court",
+        category: formData.category || "General Litigation",
+        status: formData.status || "pending",
+        filing_date: new Date().toISOString().split("T")[0],
+        next_hearing_date: formData.nextHearingDate || null,
+        bench: formData.bench?.trim() || "Assigned Bench",
+        stage: formData.stage?.trim() || "Under Proceedings",
+        summary: formData.summary?.trim() || "Case record imported from CourtAI Advisor.",
+      };
+
+      // 1. Check if record already exists in case_records; if so, update, otherwise insert
+      const { data: existingCases } = await supabase
+        .from("case_records")
+        .select("id")
+        .eq("case_number", insertPayload.case_number)
+        .limit(1);
+
+      if (existingCases && existingCases.length > 0) {
+        await supabase
+          .from("case_records")
+          .update(insertPayload)
+          .eq("id", existingCases[0].id);
+      } else {
+        const { error } = await supabase
+          .from("case_records")
+          .insert([insertPayload]);
+
+        if (error) {
+          console.warn("Client insert warning, attempting API route backup:", error.message);
+          await fetch("/api/cases", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              userId: user?.id || null,
+              ...formData,
+              filingDate: new Date().toISOString().split("T")[0],
+            }),
+          });
+        }
+      }
+
+      // Also ensure hearing date is synced into hearing_dates calendar table
+      if (formData.nextHearingDate && /^\d{4}-\d{2}-\d{2}$/.test(formData.nextHearingDate)) {
+        try {
+          const hearingPayload = {
+            user_id: user?.id || null,
+            case_title: (formData.caseTitle || "Court Case").trim(),
+            case_number: (formData.caseNumber || "Awaited").trim(),
+            client_name: (formData.clientName || "Client").trim(),
+            client_phone: formData.clientPhone?.trim() || null,
+            court: formData.court || "Supreme Court of India / High Court",
+            courtroom: "Courtroom 1",
+            bench: formData.bench?.trim() || "Assigned Bench",
+            hearing_date: new Date(`${formData.nextHearingDate}T10:30:00`).toISOString(),
+            item_no: "Regular Cause List",
+            stage: formData.stage?.trim() || "Under Proceedings",
+            status: "scheduled",
+          };
+          await supabase.from("hearing_dates").insert([hearingPayload]);
+        } catch (hErr) {
+          console.warn("Notice syncing hearing_dates on case save:", hErr);
+        }
+      }
+
+      // 2. Update activeResult state so the UI updates immediately
+      setActiveResult((prev) => ({
+        ...prev,
+        title: formData.caseTitle,
+        caseNumber: formData.caseNumber,
+        court: formData.court,
+        bench: formData.bench,
+        category: formData.category,
+        status: formData.status,
+        stage: formData.stage,
+        clientPhone: formData.clientPhone,
+        clientEmail: formData.clientEmail,
+        nextHearingDate: formData.nextHearingDate,
+        parties: {
+          ...(prev?.parties || {}),
+          appellantOrPetitioner: formData.clientName,
+          clientPhone: formData.clientPhone,
+          clientEmail: formData.clientEmail,
+        },
+      }));
+
+      // Update historyList state so history cards reflect the updated title & client info
+      setHistoryList((prev) =>
+        prev.map((item) => {
+          if (
+            item.id === activeResult?.id ||
+            item.caseNumber === formData.caseNumber ||
+            item.title === activeResult?.title
+          ) {
+            return {
+              ...item,
+              title: formData.caseTitle,
+              category: formData.category,
+              caseNumber: formData.caseNumber,
+              clientPhone: formData.clientPhone,
+              clientEmail: formData.clientEmail,
+              parties: {
+                ...(item.parties || {}),
+                appellantOrPetitioner: formData.clientName,
+                clientPhone: formData.clientPhone,
+                clientEmail: formData.clientEmail,
+              },
+            };
+          }
+          return item;
+        })
+      );
+
+      // 3. Update advisor_sessions in Supabase if session exists
+      if (activeResult?.id && !activeResult.id.toString().startsWith("local-") && !activeResult.id.toString().startsWith("CASE-")) {
+        await supabase
+          .from("advisor_sessions")
+          .update({
+            title: formData.caseTitle,
+            category: formData.category,
+            hearing_info: {
+              ...(activeResult.hearing_info || {}),
+              caseNumber: formData.caseNumber,
+              court: formData.court,
+              bench: formData.bench,
+              nextHearingDate: formData.nextHearingDate,
+              parties: {
+                ...(activeResult.parties || {}),
+                appellantOrPetitioner: formData.clientName,
+                clientPhone: formData.clientPhone,
+                clientEmail: formData.clientEmail,
+              },
+            },
+          })
+          .eq("id", activeResult.id);
+      }
+
+      setIsCaseRecordModalOpen(false);
+      setIsCaseAddedSuccess(true);
+    } catch (err) {
+      console.error("Error adding to case records:", err);
+      alert("Failed to save case to Case Records. Please try again.");
+    } finally {
+      setIsAddingCaseRecord(false);
+    }
   };
 
   // --------------------------------------------------------------------------
@@ -387,6 +926,27 @@ export default function AdvisorPage() {
 
       if (error) {
         console.warn("Notice: hearing_dates insert returned:", error.message);
+      }
+
+      // Also ensure case_records is updated with this hearing date for two-way synchronization
+      if (dateToSave && /^\d{4}-\d{2}-\d{2}$/.test(dateToSave)) {
+        try {
+          const caseNum = activeResult?.caseNumber;
+          const caseTitle = activeResult?.title;
+          if (caseNum && !caseNum.toLowerCase().includes("not specified") && caseNum.length >= 3) {
+            await supabase
+              .from("case_records")
+              .update({ next_hearing_date: dateToSave })
+              .eq("case_number", caseNum.trim());
+          } else if (caseTitle && caseTitle.length >= 3) {
+            await supabase
+              .from("case_records")
+              .update({ next_hearing_date: dateToSave })
+              .eq("case_title", caseTitle.trim());
+          }
+        } catch (cErr) {
+          console.warn("Notice syncing case_records next_hearing_date:", cErr);
+        }
       }
 
       setHearingSaveSuccess(true);
@@ -635,17 +1195,40 @@ export default function AdvisorPage() {
                     className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/90 hover:border-blue-400 hover:shadow-lg transition-all duration-200 cursor-pointer flex flex-col justify-between group space-y-3"
                   >
                     <div>
-                      {/* Purple Category Badge */}
+                      {/* Purple Category Badge & Card Actions */}
                       <div className="flex items-center justify-between">
                         <span className="text-[10px] font-bold tracking-wider text-purple-700 bg-purple-50 border border-purple-200 px-3 py-1 rounded-full uppercase">
                           {item.category || "CRIMINAL LAW"}
                         </span>
-                        <span className="text-[11px] text-slate-400 font-medium">
-                          {new Date(item.created_at || Date.now()).toLocaleDateString("en-GB", {
-                            day: "2-digit",
-                            month: "short",
-                          })}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] text-slate-400 font-medium">
+                            {new Date(item.created_at || Date.now()).toLocaleDateString("en-GB", {
+                              day: "2-digit",
+                              month: "short",
+                            })}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => handleDeleteHistoryCard(e, item.id)}
+                            title="Delete this case analysis"
+                            className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-100 transition-colors cursor-pointer flex items-center justify-center"
+                          >
+                            <svg
+                              xmlns="http://www.w3.org/2000/svg"
+                              className="w-3.5 h-3.5"
+                              fill="none"
+                              viewBox="0 0 24 24"
+                              stroke="currentColor"
+                              strokeWidth={2}
+                            >
+                              <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                              />
+                            </svg>
+                          </button>
+                        </div>
                       </div>
 
                       {/* Card Title */}
@@ -727,10 +1310,65 @@ export default function AdvisorPage() {
               </h2>
             </div>
 
-            <div className="flex items-center gap-2 self-start sm:self-auto">
+            <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
               <span className="text-[11px] font-bold text-purple-700 bg-purple-50 px-3 py-1 rounded-full border border-purple-200">
                 {activeResult.category}
               </span>
+
+              {/* Add to Case Records Action Button */}
+              <button
+                type="button"
+                onClick={handleAddToCaseRecordsClick}
+                disabled={isAddingCaseRecord}
+                title="Add case to Case Records"
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs ${
+                  isCaseAddedSuccess
+                    ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                    : "bg-blue-600 hover:bg-blue-700 text-white"
+                }`}
+              >
+                {isAddingCaseRecord ? (
+                  <>
+                    <span className="animate-spin text-xs">⏳</span>
+                    <span>Adding...</span>
+                  </>
+                ) : isCaseAddedSuccess ? (
+                  <>
+                    <span>✓</span>
+                    <span>Added to Cases</span>
+                  </>
+                ) : (
+                  <>
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      className="w-3.5 h-3.5"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M9 13h6m-3-3v6m-9 1V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"
+                      />
+                    </svg>
+                    <span>Add to Case Records</span>
+                  </>
+                )}
+              </button>
+
+              {/* Edit Details Action Button */}
+              <button
+                type="button"
+                onClick={handleOpenEditModal}
+                title="Edit case details (Client name, phone, case no., court)"
+                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 border border-slate-200/80 shadow-2xs"
+              >
+                <span>✏️</span>
+                <span>Edit Details</span>
+              </button>
+
               <button
                 onClick={() => {
                   const plain = activeSummaryPoints.join("\n• ");
@@ -742,6 +1380,32 @@ export default function AdvisorPage() {
                 className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
               >
                 Copy Brief
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  if (activeResult?.id) {
+                    handleDeleteHistoryCard(e, activeResult.id);
+                  }
+                }}
+                title="Delete this analysis from history"
+                className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1 border border-rose-200/60"
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  className="w-3.5 h-3.5"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                  />
+                </svg>
+                Delete
               </button>
             </div>
           </div>
@@ -815,15 +1479,39 @@ export default function AdvisorPage() {
                 )}
               </div>
 
-              <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100 space-y-1">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                  PARTIES &amp; LEGAL POSITIONS
-                </span>
-                <p className="font-semibold text-slate-800 text-xs sm:text-sm">
-                  <span className="text-blue-600 font-bold">Petitioner/Appellant:</span>{" "}
-                  {activeResult.parties?.appellantOrPetitioner || "Petitioner"}
-                </p>
-                <p className="font-semibold text-slate-800 text-xs sm:text-sm">
+              <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                    PARTIES &amp; LEGAL POSITIONS
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleOpenEditModal}
+                    className="text-[11px] text-blue-600 hover:text-blue-800 font-bold flex items-center gap-1 cursor-pointer bg-blue-50/80 px-2 py-0.5 rounded-md border border-blue-200/60 transition-colors"
+                  >
+                    ✏️ Edit
+                  </button>
+                </div>
+                <div>
+                  <p className="font-semibold text-slate-800 text-xs sm:text-sm">
+                    <span className="text-blue-600 font-bold">Petitioner/Appellant:</span>{" "}
+                    {activeResult.parties?.appellantOrPetitioner || "Petitioner"}
+                  </p>
+                  {/* Phone number of client displayed directly below client name */}
+                  <p className="text-[11px] text-slate-600 font-medium mt-0.5 flex items-center gap-1.5">
+                    <span className="text-slate-500">📞 Phone:</span>
+                    <span>
+                      {activeResult.parties?.clientPhone || activeResult.clientPhone ? (
+                        <strong className="text-slate-900 font-mono">
+                          {activeResult.parties?.clientPhone || activeResult.clientPhone}
+                        </strong>
+                      ) : (
+                        <span className="text-slate-400 italic">Not in file (Click Edit to add)</span>
+                      )}
+                    </span>
+                  </p>
+                </div>
+                <p className="font-semibold text-slate-800 text-xs sm:text-sm pt-0.5">
                   <span className="text-rose-600 font-bold">Respondent/Accused:</span>{" "}
                   {activeResult.parties?.respondentOrAccused || "Respondent / State"}
                 </p>
@@ -848,6 +1536,67 @@ export default function AdvisorPage() {
               </div>
             )}
           </div>
+
+          {/* ============================================================== */}
+          {/* CASE RECORDS ACTION BANNER                                    */}
+          {/* ============================================================== */}
+          {isCaseAddedSuccess ? (
+            <div className="p-4 sm:p-5 rounded-3xl bg-emerald-50 border border-emerald-200 text-emerald-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs animate-in fade-in duration-300">
+              <div className="flex items-center gap-3">
+                <span className="w-9 h-9 rounded-2xl bg-emerald-600 text-white flex items-center justify-center font-bold text-base shrink-0 shadow-xs">
+                  ✓
+                </span>
+                <div>
+                  <h4 className="text-xs sm:text-sm font-bold text-emerald-900">
+                    Case Successfully Added to Case Records!
+                  </h4>
+                  <p className="text-[11px] text-emerald-700">
+                    Indexed under: <strong>{caseRecordForm.caseNumber || activeResult.caseNumber || "Case Record"}</strong> • Client: {caseRecordForm.clientName || activeResult.parties?.appellantOrPetitioner || "Client"}
+                  </p>
+                </div>
+              </div>
+              <a
+                href="/main/cases"
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition-colors shrink-0 text-center shadow-xs"
+              >
+                View in Case Records →
+              </a>
+            </div>
+          ) : (
+            <div className="p-4 sm:p-5 rounded-3xl bg-gradient-to-r from-blue-50/90 via-indigo-50/50 to-white border border-blue-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-center gap-3">
+                <span className="w-9 h-9 rounded-2xl bg-blue-600 text-white flex items-center justify-center font-bold text-base shrink-0 shadow-xs">
+                  📁
+                </span>
+                <div>
+                  <h4 className="text-xs sm:text-sm font-bold text-slate-900">
+                    Track &amp; Index in Case Records
+                  </h4>
+                  <p className="text-[11px] text-slate-500">
+                    One-click import into Case Records. If details (like Case Number or Client Name) are missing from the case document, you will be prompted right here.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleAddToCaseRecordsClick}
+                disabled={isAddingCaseRecord}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl transition-all shrink-0 cursor-pointer flex items-center justify-center gap-1.5 shadow-xs"
+              >
+                {isAddingCaseRecord ? (
+                  <>
+                    <span className="animate-spin text-xs">⏳</span>
+                    <span>Adding Case...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>📁</span>
+                    <span>Add to Case Records</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
 
           {/* ============================================================== */}
           {/* 1. SUMMARY (POINT-WISE & SIMPLE, NOT IN PARAGRAPHS)            */}
@@ -1346,6 +2095,303 @@ export default function AdvisorPage() {
             </button>
           </div>
 
+        </div>
+      )}
+
+      {/* ================================================================ */}
+      {/* MODAL: PROMPT MISSING CASE DETAILS & ADD TO CASE RECORDS        */}
+      {/* ================================================================ */}
+      {isCaseRecordModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl border border-slate-200 max-h-[92vh] overflow-y-auto space-y-5">
+            {/* Modal Header */}
+            <div className="flex items-start justify-between border-b border-slate-100 pb-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold text-lg">
+                  📁
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900">
+                    {missingFieldsList.length > 0 ? "Complete Case Details & Add" : "Edit Case Details"}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {missingFieldsList.length > 0
+                      ? "Some case details could not be found in the document. Please complete the missing fields below to record this case."
+                      : "Edit client contact, phone number, case title, or court details below."}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCaseRecordModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center text-sm font-bold cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Alert if fields are missing */}
+            {missingFieldsList.length > 0 && (
+              <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-900 flex items-center gap-2.5">
+                <span className="text-lg">⚠️</span>
+                <span>
+                  Please enter the missing information (
+                  <strong className="underline">
+                    {missingFieldsList
+                      .map((f) =>
+                        f === "clientName"
+                          ? "Client / Petitioner Name"
+                          : f === "caseNumber"
+                          ? "Case Number"
+                          : f === "caseTitle"
+                          ? "Case Title"
+                          : "Court"
+                      )
+                      .join(", ")}
+                  </strong>
+                  ) so this case can be properly indexed in your Case Records.
+                </span>
+              </div>
+            )}
+
+            {/* Form */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!caseRecordForm.caseTitle?.trim()) {
+                  alert("Please provide a Case Title.");
+                  return;
+                }
+                if (!caseRecordForm.clientName?.trim()) {
+                  alert("Please provide the Client / Petitioner Name.");
+                  return;
+                }
+                if (!caseRecordForm.caseNumber?.trim()) {
+                  alert("Please provide the Case Number.");
+                  return;
+                }
+                executeSaveToCaseRecords(caseRecordForm);
+              }}
+              className="space-y-4 text-xs"
+            >
+              {/* Case Title */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="font-bold text-slate-700">Case Title *</label>
+                  {missingFieldsList.includes("caseTitle") && (
+                    <span className="text-[10px] text-amber-700 font-bold bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+                      Missing from document
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  required
+                  value={caseRecordForm.caseTitle}
+                  onChange={(e) =>
+                    setCaseRecordForm({ ...caseRecordForm, caseTitle: e.target.value })
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:outline-hidden focus:border-blue-500 text-slate-800 text-xs sm:text-sm font-medium"
+                  placeholder="e.g. Aarav Mehta v. Northstar Home Solutions Pvt. Ltd."
+                />
+              </div>
+
+              {/* Grid: Client Name & Case Number */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="font-bold text-slate-700">
+                      Client / Petitioner Name *
+                    </label>
+                    {missingFieldsList.includes("clientName") && (
+                      <span className="text-[10px] text-rose-700 font-bold bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">
+                        Missing - Required *
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    value={caseRecordForm.clientName}
+                    onChange={(e) =>
+                      setCaseRecordForm({ ...caseRecordForm, clientName: e.target.value })
+                    }
+                    className={`w-full px-3.5 py-2.5 rounded-xl border text-slate-800 text-xs sm:text-sm font-medium focus:outline-hidden ${
+                      missingFieldsList.includes("clientName") && !caseRecordForm.clientName
+                        ? "border-rose-400 bg-rose-50/40 focus:border-rose-500"
+                        : "border-slate-300 focus:border-blue-500"
+                    }`}
+                    placeholder="Enter client / petitioner name"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="font-bold text-slate-700">Case Number *</label>
+                    {missingFieldsList.includes("caseNumber") && (
+                      <span className="text-[10px] text-rose-700 font-bold bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">
+                        Missing - Required *
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    value={caseRecordForm.caseNumber}
+                    onChange={(e) =>
+                      setCaseRecordForm({ ...caseRecordForm, caseNumber: e.target.value })
+                    }
+                    className={`w-full px-3.5 py-2.5 rounded-xl border text-slate-800 text-xs sm:text-sm font-medium focus:outline-hidden ${
+                      missingFieldsList.includes("caseNumber") && !caseRecordForm.caseNumber
+                        ? "border-rose-400 bg-rose-50/40 focus:border-rose-500"
+                        : "border-slate-300 focus:border-blue-500"
+                    }`}
+                    placeholder="e.g. Civil Suit No. 104 of 2025"
+                  />
+                </div>
+              </div>
+
+              {/* Grid: Court & Category */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Court / Forum</label>
+                  <input
+                    type="text"
+                    value={caseRecordForm.court}
+                    onChange={(e) =>
+                      setCaseRecordForm({ ...caseRecordForm, court: e.target.value })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:outline-hidden focus:border-blue-500 text-slate-800"
+                    placeholder="e.g. High Court of Delhi"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Category / Case Type</label>
+                  <input
+                    type="text"
+                    value={caseRecordForm.category}
+                    onChange={(e) =>
+                      setCaseRecordForm({ ...caseRecordForm, category: e.target.value })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:outline-hidden focus:border-blue-500 text-slate-800"
+                    placeholder="e.g. Criminal Appeal / Consumer Dispute"
+                  />
+                </div>
+              </div>
+
+              {/* Grid: Presiding Bench & Status */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Presiding Bench / Judge</label>
+                  <input
+                    type="text"
+                    value={caseRecordForm.bench}
+                    onChange={(e) =>
+                      setCaseRecordForm({ ...caseRecordForm, bench: e.target.value })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:outline-hidden focus:border-blue-500 text-slate-800"
+                    placeholder="e.g. Judge R. Sharma"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Status</label>
+                  <select
+                    value={caseRecordForm.status}
+                    onChange={(e) =>
+                      setCaseRecordForm({ ...caseRecordForm, status: e.target.value })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:outline-hidden focus:border-blue-500 text-slate-800 bg-white"
+                  >
+                    <option value="pending">Pending / Ongoing</option>
+                    <option value="completed">Completed / Disposed</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Grid: Next Hearing & Stage */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Next Hearing Date (Optional)</label>
+                  <input
+                    type="date"
+                    value={caseRecordForm.nextHearingDate}
+                    onChange={(e) =>
+                      setCaseRecordForm({ ...caseRecordForm, nextHearingDate: e.target.value })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:outline-hidden focus:border-blue-500 text-slate-800 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Current Proceedings Stage</label>
+                  <input
+                    type="text"
+                    value={caseRecordForm.stage}
+                    onChange={(e) =>
+                      setCaseRecordForm({ ...caseRecordForm, stage: e.target.value })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:outline-hidden focus:border-blue-500 text-slate-800"
+                    placeholder="e.g. Final Arguments / Evidence"
+                  />
+                </div>
+              </div>
+
+              {/* Client Contact Details (Optional) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="block font-medium text-slate-500 mb-1">Client Phone (Optional)</label>
+                  <input
+                    type="text"
+                    value={caseRecordForm.clientPhone}
+                    onChange={(e) =>
+                      setCaseRecordForm({ ...caseRecordForm, clientPhone: e.target.value })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-hidden focus:border-blue-500 text-slate-800"
+                    placeholder="+91 98765 43210"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-500 mb-1">Client Email (Optional)</label>
+                  <input
+                    type="email"
+                    value={caseRecordForm.clientEmail}
+                    onChange={(e) =>
+                      setCaseRecordForm({ ...caseRecordForm, clientEmail: e.target.value })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-hidden focus:border-blue-500 text-slate-800"
+                    placeholder="client@example.com"
+                  />
+                </div>
+              </div>
+
+              {/* Modal Footer Actions */}
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setIsCaseRecordModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isAddingCaseRecord}
+                  className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold transition-all shadow-xs cursor-pointer flex items-center gap-2"
+                >
+                  {isAddingCaseRecord ? (
+                    <>
+                      <span className="animate-spin text-sm">⏳</span>
+                      <span>Saving Case Details...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>💾</span>
+                      <span>{missingFieldsList.length > 0 ? "Add to Case Records" : "Save Changes"}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

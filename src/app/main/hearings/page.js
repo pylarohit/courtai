@@ -9,6 +9,8 @@ export default function HearingsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isAddHearingOpen, setIsAddHearingOpen] = useState(false);
   const [successMsg, setSuccessMsg] = useState("");
+  const [filterPeriod, setFilterPeriod] = useState("all"); // "all" | "upcoming" | "this-month"
+  const [searchQuery, setSearchQuery] = useState("");
 
   const [newHearing, setNewHearing] = useState({
     caseTitle: "",
@@ -26,53 +28,160 @@ export default function HearingsPage() {
   });
 
   // --------------------------------------------------------------------------
-  // 1. FETCH HEARINGS & REAL-TIME LISTENER
+  // 1. FETCH HEARINGS (COMBINING HEARING_DATES & CASE_RECORDS) & LIVE LISTENERS
   // --------------------------------------------------------------------------
   const fetchHearings = async () => {
     try {
-      const { data, error } = await supabase
+      // 1. Fetch from hearing_dates
+      const { data: hData, error: hError } = await supabase
         .from("hearing_dates")
         .select("*")
         .order("hearing_date", { ascending: true });
 
-      if (error) {
-        console.warn("Notice: hearing_dates query returned:", error.message);
-      } else if (data) {
-        const mapped = data.map((item) => {
-          const dateObj = new Date(item.hearing_date);
-          const formattedTime = !isNaN(dateObj)
-            ? dateObj.toLocaleDateString("en-GB", {
-                day: "2-digit",
-                month: "short",
-                year: "numeric",
-              }) +
-              ", " +
-              dateObj.toLocaleTimeString("en-US", {
-                hour: "2-digit",
-                minute: "2-digit",
-                hour12: true,
-              })
-            : "Scheduled";
+      // 2. Fetch from case_records that have a next_hearing_date
+      const { data: cData, error: cError } = await supabase
+        .from("case_records")
+        .select("*")
+        .not("next_hearing_date", "is", null);
 
-          return {
-            id: item.id,
-            caseTitle: item.case_title,
-            caseNumber: item.case_number || "Awaited",
-            clientName: item.client_name || "Client",
-            court: item.court,
-            courtroom: item.courtroom || "Courtroom 1",
-            bench: item.bench || "Hon. Bench",
-            time: formattedTime,
-            rawDate: item.hearing_date,
-            itemNo: item.item_no || "Listed in Regular Cause List",
-            stage: item.stage || "Hearing",
-            citations: item.citations || "",
-            urgent: item.is_urgent || false,
-            status: item.status || "scheduled",
-          };
+      if (hError) console.warn("Notice: hearing_dates query returned:", hError.message);
+      if (cError) console.warn("Notice: case_records query returned:", cError.message);
+
+      const combined = [];
+      const seenCases = new Set();
+
+      // Process direct hearing_dates entries
+      (hData || []).forEach((item) => {
+        const key = (item.case_number || item.case_title || "").trim().toLowerCase();
+        if (key) seenCases.add(key);
+
+        const dateObj = new Date(item.hearing_date);
+        const isValidDate = !isNaN(dateObj.getTime());
+
+        const dayNum = isValidDate ? dateObj.getDate() : "--";
+        const monthStr = isValidDate
+          ? dateObj.toLocaleDateString("en-US", { month: "short" })
+          : "TBD";
+        const yearNum = isValidDate ? dateObj.getFullYear() : "";
+
+        const formattedTime = isValidDate
+          ? dateObj.toLocaleDateString("en-GB", {
+              day: "2-digit",
+              month: "short",
+              year: "numeric",
+            }) +
+            ", " +
+            dateObj.toLocaleTimeString("en-US", {
+              hour: "2-digit",
+              minute: "2-digit",
+              hour12: true,
+            })
+          : "Scheduled";
+
+        combined.push({
+          id: item.id,
+          caseTitle: item.case_title,
+          caseNumber: item.case_number || "Awaited",
+          clientName: item.client_name || "Client",
+          clientPhone: item.client_phone || "",
+          court: item.court,
+          courtroom: item.courtroom || "Courtroom 1",
+          bench: item.bench || "Hon. Bench",
+          time: formattedTime,
+          rawDate: item.hearing_date,
+          dayNum,
+          monthStr,
+          yearNum,
+          itemNo: item.item_no || "Listed in Regular Cause List",
+          stage: item.stage || "Hearing",
+          citations: item.citations || "",
+          urgent: item.is_urgent || false,
+          status: item.status || "scheduled",
+          source: "hearing_dates",
         });
-        setHearings(mapped);
-      }
+      });
+
+      // Process case_records entries that have upcoming hearing dates
+      (cData || []).forEach((c) => {
+        const rawDateStr = c.next_hearing_date;
+        if (
+          !rawDateStr ||
+          rawDateStr === "Date Awaited" ||
+          rawDateStr === "Disposed" ||
+          rawDateStr.toLowerCase().includes("not mentioned") ||
+          c.status === "completed"
+        ) {
+          return;
+        }
+
+        const caseKey = (c.case_number || c.case_title || "").trim().toLowerCase();
+        if (seenCases.has(caseKey)) {
+          // If already in seenCases, update client_phone or other fields if missing
+          const existing = combined.find(
+            (h) =>
+              (h.caseNumber && h.caseNumber.trim().toLowerCase() === caseKey) ||
+              (h.caseTitle && h.caseTitle.trim().toLowerCase() === caseKey)
+          );
+          if (existing) {
+            if (c.client_phone && !existing.clientPhone) existing.clientPhone = c.client_phone;
+            if (c.client_name && existing.clientName === "Client") existing.clientName = c.client_name;
+          }
+          return;
+        }
+
+        seenCases.add(caseKey);
+
+        const dateIso = rawDateStr.includes("T") ? rawDateStr : `${rawDateStr}T10:30:00`;
+        const dateObj = new Date(dateIso);
+        const isValidDate = !isNaN(dateObj.getTime());
+
+        const dayNum = isValidDate ? dateObj.getDate() : "--";
+        const monthStr = isValidDate
+          ? dateObj.toLocaleDateString("en-US", { month: "short" })
+          : "TBD";
+        const yearNum = isValidDate ? dateObj.getFullYear() : "";
+
+        const formattedTime = isValidDate
+          ? dateObj.toLocaleDateString("en-GB", {
+              day: "2-digit",
+              month: "short",
+              year: "numeric",
+            }) + ", 10:30 AM"
+          : rawDateStr;
+
+        combined.push({
+          id: `case-${c.id}`,
+          caseTitle: c.case_title,
+          caseNumber: c.case_number || "Awaited",
+          clientName: c.client_name || "Client",
+          clientPhone: c.client_phone || "",
+          court: c.court,
+          courtroom: "Courtroom 1",
+          bench: c.bench || "Assigned Bench",
+          time: formattedTime,
+          rawDate: dateIso,
+          dayNum,
+          monthStr,
+          yearNum,
+          itemNo: "Listed from Client Case Records",
+          stage: c.stage || "Under Proceedings",
+          citations: "",
+          urgent: false,
+          status: "scheduled",
+          source: "case_records",
+        });
+      });
+
+      // Sort all hearings chronologically according to hearing date
+      combined.sort((a, b) => {
+        const timeA = new Date(a.rawDate).getTime();
+        const timeB = new Date(b.rawDate).getTime();
+        if (isNaN(timeA)) return 1;
+        if (isNaN(timeB)) return -1;
+        return timeA - timeB;
+      });
+
+      setHearings(combined);
     } catch (err) {
       console.error("Error fetching hearings:", err);
     } finally {
@@ -83,24 +192,30 @@ export default function HearingsPage() {
   useEffect(() => {
     fetchHearings();
 
-    const channel = supabase
+    // Live subscriptions for both hearing_dates and case_records
+    const channel1 = supabase
       .channel(`hearing_dates_${Date.now()}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "hearing_dates" },
-        () => {
-          fetchHearings();
-        }
+        () => fetchHearings()
       )
-      .subscribe((status) => {
-        if (status === "CHANNEL_ERROR") {
-          // Reconnect gracefully
-        }
-      });
+      .subscribe();
+
+    const channel2 = supabase
+      .channel(`case_records_hearings_${Date.now()}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "case_records" },
+        () => fetchHearings()
+      )
+      .subscribe();
 
     return () => {
-      channel.unsubscribe();
-      supabase.removeChannel(channel);
+      channel1.unsubscribe();
+      supabase.removeChannel(channel1);
+      channel2.unsubscribe();
+      supabase.removeChannel(channel2);
     };
   }, []);
 
@@ -194,20 +309,78 @@ export default function HearingsPage() {
   // --------------------------------------------------------------------------
   // 3. DELETE / REMOVE HEARING
   // --------------------------------------------------------------------------
-  const handleDeleteHearing = async (hearingId, title) => {
+  const handleDeleteHearing = async (hearingId, title, source) => {
     if (!confirm(`Are you sure you want to remove the hearing for "${title}"?`)) return;
 
     setHearings((prev) => prev.filter((h) => h.id !== hearingId));
 
     try {
-      await supabase.from("hearing_dates").delete().eq("id", hearingId);
+      if (source === "case_records" && typeof hearingId === "string" && hearingId.startsWith("case-")) {
+        const realId = hearingId.replace("case-", "");
+        await supabase
+          .from("case_records")
+          .update({ next_hearing_date: null })
+          .eq("id", realId);
+      } else {
+        await supabase.from("hearing_dates").delete().eq("id", hearingId);
+      }
     } catch (err) {
       console.error("Error removing hearing:", err);
     }
   };
 
+  // Filter hearings by period and search query
+  const filteredHearings = hearings.filter((h) => {
+    const q = searchQuery.toLowerCase().trim();
+    const matchesSearch =
+      !q ||
+      (h.caseTitle || "").toLowerCase().includes(q) ||
+      (h.caseNumber || "").toLowerCase().includes(q) ||
+      (h.clientName || "").toLowerCase().includes(q) ||
+      (h.clientPhone || "").toLowerCase().includes(q) ||
+      (h.court || "").toLowerCase().includes(q);
+
+    if (!matchesSearch) return false;
+
+    if (filterPeriod === "this-month") {
+      const now = new Date();
+      const hDate = new Date(h.rawDate);
+      return (
+        !isNaN(hDate.getTime()) &&
+        hDate.getMonth() === now.getMonth() &&
+        hDate.getFullYear() === now.getFullYear()
+      );
+    }
+
+    if (filterPeriod === "upcoming") {
+      const now = new Date();
+      now.setHours(0, 0, 0, 0);
+      const hDate = new Date(h.rawDate);
+      return !isNaN(hDate.getTime()) && hDate.getTime() >= now.getTime();
+    }
+
+    return true;
+  });
+
+  const upcomingCount = hearings.filter((h) => {
+    const now = new Date();
+    now.setHours(0, 0, 0, 0);
+    const hDate = new Date(h.rawDate);
+    return !isNaN(hDate.getTime()) && hDate.getTime() >= now.getTime();
+  }).length;
+
+  const thisMonthCount = hearings.filter((h) => {
+    const now = new Date();
+    const hDate = new Date(h.rawDate);
+    return (
+      !isNaN(hDate.getTime()) &&
+      hDate.getMonth() === now.getMonth() &&
+      hDate.getFullYear() === now.getFullYear()
+    );
+  }).length;
+
   // Find most urgent or next upcoming hearing
-  const urgentHearing = hearings.find((h) => h.urgent);
+  const urgentHearing = filteredHearings.find((h) => h.urgent);
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -277,65 +450,157 @@ export default function HearingsPage() {
         </div>
       )}
 
-      {/* Hearings Schedule List */}
+      {/* Hearings Schedule List & Controls */}
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-            Scheduled Court Appearances ({hearings.length})
-          </h3>
-          <span className="text-xs text-slate-400 font-medium">Real-time synchronized with Supabase</span>
+        {/* Controls Bar: Search & Filter Tabs */}
+        <div className="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200/90 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+          {/* Filter Tabs */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+            <button
+              onClick={() => setFilterPeriod("all")}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                filterPeriod === "all"
+                  ? "bg-blue-600 text-white shadow-xs"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              All Hearings ({hearings.length})
+            </button>
+            <button
+              onClick={() => setFilterPeriod("upcoming")}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                filterPeriod === "upcoming"
+                  ? "bg-blue-600 text-white shadow-xs"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              Upcoming ({upcomingCount})
+            </button>
+            <button
+              onClick={() => setFilterPeriod("this-month")}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                filterPeriod === "this-month"
+                  ? "bg-blue-600 text-white shadow-xs"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              This Month ({thisMonthCount})
+            </button>
+          </div>
+
+          {/* Search Input */}
+          <div className="relative min-w-[220px] sm:w-72">
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search case, number, client..."
+              className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-blue-500 transition-all placeholder:text-slate-400"
+            />
+            <span className="absolute left-2.5 top-2 text-slate-400 text-xs">🔍</span>
+            {searchQuery && (
+              <button
+                onClick={() => setSearchQuery("")}
+                className="absolute right-2.5 top-1.5 text-slate-400 hover:text-slate-600 text-xs font-bold"
+              >
+                ✕
+              </button>
+            )}
+          </div>
         </div>
 
+        {/* Schedule List */}
         {isLoading ? (
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-12 text-center space-y-3">
+          <div className="bg-white rounded-3xl border border-slate-200/90 p-12 text-center space-y-3">
             <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
             <p className="text-xs text-slate-500 font-medium">Loading court hearings from Supabase...</p>
           </div>
-        ) : hearings.length === 0 ? (
+        ) : filteredHearings.length === 0 ? (
           <div className="bg-white rounded-3xl border border-slate-200/90 p-12 text-center space-y-4">
             <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center text-2xl mx-auto">
               📅
             </div>
             <div className="space-y-1">
-              <h4 className="text-base font-bold text-slate-800">No scheduled hearings</h4>
+              <h4 className="text-base font-bold text-slate-800">
+                {searchQuery || filterPeriod !== "all" ? "No hearings match your filter" : "No scheduled hearings"}
+              </h4>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
-                You have no upcoming court hearings logged in Supabase. Click &quot;+ Schedule Hearing&quot; to add courtroom dates and item numbers.
+                {searchQuery || filterPeriod !== "all"
+                  ? "Try resetting your search query or selecting 'All Hearings' tab."
+                  : "You have no upcoming court hearings logged. Cases added or updated in Advisor and Case Records with hearing dates will automatically display here."}
               </p>
             </div>
-            <button
-              onClick={() => setIsAddHearingOpen(true)}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
-            >
-              <span>+ Schedule Hearing</span>
-            </button>
+            {searchQuery || filterPeriod !== "all" ? (
+              <button
+                onClick={() => {
+                  setSearchQuery("");
+                  setFilterPeriod("all");
+                }}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-all cursor-pointer inline-flex items-center gap-1.5"
+              >
+                Clear Filters
+              </button>
+            ) : (
+              <button
+                onClick={() => setIsAddHearingOpen(true)}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
+              >
+                <span>+ Schedule Hearing</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4">
-            {hearings.map((h) => (
+            {filteredHearings.map((h) => (
               <div
                 key={h.id}
-                className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs hover:border-blue-300 transition-all space-y-4"
+                className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-xs hover:border-blue-300 transition-all space-y-4"
               >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-blue-600 bg-blue-50 px-2.5 py-0.5 rounded-full">
-                        {h.caseNumber}
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-100 pb-3.5">
+                  <div className="flex items-start gap-3.5">
+                    {/* Calendar Date Badge */}
+                    <div className="flex flex-col items-center justify-center w-14 h-16 rounded-2xl bg-gradient-to-b from-blue-50 to-indigo-50 border border-blue-200/80 text-blue-700 shrink-0 text-center shadow-xs">
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-600 leading-tight">
+                        {h.monthStr}
                       </span>
-                      <span className="text-xs text-slate-400 font-semibold">Client: {h.clientName}</span>
-                      {h.urgent && (
-                        <span className="text-[10px] bg-rose-100 text-rose-700 font-bold px-2 py-0.5 rounded uppercase">
-                          Urgent
-                        </span>
-                      )}
+                      <span className="text-xl font-black text-slate-900 leading-none my-0.5">
+                        {h.dayNum}
+                      </span>
+                      <span className="text-[9px] text-slate-500 font-semibold leading-tight">
+                        {h.yearNum}
+                      </span>
                     </div>
-                    <h4 className="text-base font-bold text-slate-900 mt-1.5">
-                      {h.caseTitle}
-                    </h4>
+
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold text-blue-600 bg-blue-50 px-2.5 py-0.5 rounded-full">
+                          {h.caseNumber}
+                        </span>
+                        <span className="text-xs text-slate-600 font-medium">
+                          Client: <strong>{h.clientName}</strong>
+                          {h.clientPhone && (
+                            <span className="text-slate-500 font-normal ml-1">📞 {h.clientPhone}</span>
+                          )}
+                        </span>
+                        {h.source === "case_records" && (
+                          <span className="text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/60 px-2 py-0.5 rounded-full">
+                            📁 Case Records
+                          </span>
+                        )}
+                        {h.urgent && (
+                          <span className="text-[10px] bg-rose-100 text-rose-700 font-bold px-2 py-0.5 rounded uppercase">
+                            Urgent
+                          </span>
+                        )}
+                      </div>
+                      <h4 className="text-base font-bold text-slate-900">
+                        {h.caseTitle}
+                      </h4>
+                    </div>
                   </div>
-                  
-                  <div className="flex items-center gap-2 text-right self-start sm:self-auto">
-                    <div>
+
+                  <div className="flex items-center gap-2 self-end sm:self-start">
+                    <div className="text-right">
                       <span className="text-xs font-bold text-slate-900 block bg-slate-100 px-3 py-1 rounded-xl">
                         {h.time}
                       </span>
@@ -344,7 +609,7 @@ export default function HearingsPage() {
                       </span>
                     </div>
                     <button
-                      onClick={() => handleDeleteHearing(h.id, h.caseTitle)}
+                      onClick={() => handleDeleteHearing(h.id, h.caseTitle, h.source)}
                       title="Remove hearing"
                       className="w-8 h-8 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition-colors cursor-pointer text-xs"
                     >
@@ -375,16 +640,16 @@ export default function HearingsPage() {
 
                 <div className="flex items-center justify-between pt-1">
                   <span className="text-[11px] text-slate-400">
-                    ⚖️ Brief prepared and citations indexed with AI Advisor
+                    ⚖️ Real-time hearing schedule indexed with AI Advisor
                   </span>
                   <Link
-                    href="/main/advisor"
-                    className="text-xs font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
+                    href={`/main/advisor?caseNumber=${encodeURIComponent(h.caseNumber || "")}&title=${encodeURIComponent(h.caseTitle || "")}`}
+                    className="text-xs font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1 cursor-pointer"
                   >
-                    Prepare Arguments with AI →
+                    <span>💬 View Case Chat & Brief</span>
+                    <span>→</span>
                   </Link>
                 </div>
-
               </div>
             ))}
           </div>

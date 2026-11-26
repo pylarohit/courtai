@@ -12,6 +12,10 @@ export default function CasesPage() {
   const [casesList, setCasesList] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
 
+  // Edit Case Modal State
+  const [editingCase, setEditingCase] = useState(null);
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+
   const [newCase, setNewCase] = useState({
     clientName: "",
     clientPhone: "",
@@ -129,6 +133,28 @@ export default function CasesPage() {
         .select()
         .single();
 
+      // Also ensure hearing date appears in hearing_dates calendar if a date is specified
+      if (insertPayload.next_hearing_date && /^\d{4}-\d{2}-\d{2}$/.test(insertPayload.next_hearing_date)) {
+        try {
+          const hearingPayload = {
+            case_title: insertPayload.case_title,
+            case_number: insertPayload.case_number,
+            client_name: insertPayload.client_name,
+            client_phone: insertPayload.client_phone,
+            court: insertPayload.court,
+            courtroom: "Courtroom 1",
+            bench: insertPayload.bench,
+            hearing_date: new Date(`${insertPayload.next_hearing_date}T10:30:00`).toISOString(),
+            item_no: "Regular Cause List",
+            stage: insertPayload.stage,
+            status: "scheduled",
+          };
+          await supabase.from("hearing_dates").insert([hearingPayload]);
+        } catch (hErr) {
+          console.warn("Notice syncing hearing_dates:", hErr);
+        }
+      }
+
       if (error) {
         console.error("Error creating case record in Supabase:", error);
         // Fallback local update if table is not yet migrated
@@ -220,6 +246,97 @@ export default function CasesPage() {
       await supabase.from("case_records").delete().eq("id", caseId);
     } catch (err) {
       console.error("Error deleting case:", err);
+    }
+  };
+
+  // --------------------------------------------------------------------------
+  // 4b. UPDATE CASE IN SUPABASE
+  // --------------------------------------------------------------------------
+  const handleUpdateCase = async (e) => {
+    e.preventDefault();
+    if (!editingCase) return;
+
+    try {
+      const updatePayload = {
+        client_name: editingCase.clientName?.trim() || "Client",
+        client_phone: editingCase.clientPhone?.trim() || null,
+        client_email: editingCase.clientEmail?.trim() || null,
+        case_title: editingCase.caseTitle?.trim() || "Court Case",
+        case_number: editingCase.caseNumber?.trim() || "Awaited",
+        court: editingCase.court,
+        category: editingCase.category,
+        status: editingCase.status,
+        next_hearing_date: editingCase.nextHearing || null,
+        bench: editingCase.bench?.trim() || "Assigned Bench",
+        stage: editingCase.stage?.trim() || "Under Proceedings",
+        summary: editingCase.summary?.trim() || "",
+      };
+
+      const { error } = await supabase
+        .from("case_records")
+        .update(updatePayload)
+        .eq("id", editingCase.id);
+
+      if (error) {
+        console.warn("Update notice:", error.message);
+      }
+
+      // Also ensure hearing date is synced into hearing_dates calendar table
+      if (updatePayload.next_hearing_date && /^\d{4}-\d{2}-\d{2}$/.test(updatePayload.next_hearing_date)) {
+        try {
+          const hearingPayload = {
+            case_title: updatePayload.case_title,
+            case_number: updatePayload.case_number,
+            client_name: updatePayload.client_name,
+            client_phone: updatePayload.client_phone,
+            court: updatePayload.court,
+            courtroom: "Courtroom 1",
+            bench: updatePayload.bench,
+            hearing_date: new Date(`${updatePayload.next_hearing_date}T10:30:00`).toISOString(),
+            item_no: "Regular Cause List",
+            stage: updatePayload.stage,
+            status: "scheduled",
+          };
+          await supabase.from("hearing_dates").insert([hearingPayload]);
+        } catch (hErr) {
+          console.warn("Notice syncing hearing_dates on update:", hErr);
+        }
+      }
+
+      // Also update any matching session in advisor_sessions so both tables stay 100% synchronized
+      try {
+        await supabase
+          .from("advisor_sessions")
+          .update({
+            title: updatePayload.case_title,
+            category: updatePayload.category,
+            hearing_info: {
+              caseNumber: updatePayload.case_number,
+              court: updatePayload.court,
+              bench: updatePayload.bench,
+              nextHearingDate: updatePayload.next_hearing_date,
+              parties: {
+                appellantOrPetitioner: updatePayload.client_name,
+                clientPhone: updatePayload.client_phone,
+                clientEmail: updatePayload.client_email,
+              },
+            },
+          })
+          .eq("title", updatePayload.case_title);
+      } catch (advErr) {
+        console.warn("advisor_sessions sync notice:", advErr);
+      }
+
+      setCasesList((prev) =>
+        prev.map((item) => (item.id === editingCase.id ? { ...item, ...editingCase } : item))
+      );
+      setIsEditModalOpen(false);
+      setEditingCase(null);
+      setCaseSuccessMsg("Case details updated successfully!");
+      setTimeout(() => setCaseSuccessMsg(""), 4000);
+    } catch (err) {
+      console.error("Error updating case:", err);
+      alert("Failed to update case details.");
     }
   };
 
@@ -385,22 +502,51 @@ export default function CasesPage() {
                     {c.clientName.charAt(0)}
                   </div>
                   <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-base font-bold text-slate-900 tracking-tight">
-                        {c.clientName}
-                      </h3>
-                      <span className="text-[11px] text-slate-400 font-medium">
-                        • {c.clientPhone}
+                    <h3 className="text-base font-bold text-slate-900 tracking-tight">
+                      {c.clientName}
+                    </h3>
+                    <p className="text-xs text-slate-500 font-medium flex items-center gap-1 mt-0.5">
+                      <span>📞 Phone:</span>
+                      <span>
+                        {c.clientPhone && c.clientPhone !== "Not Provided" ? (
+                          <strong className="text-slate-800 font-mono">{c.clientPhone}</strong>
+                        ) : (
+                          <span className="text-slate-400 italic">None recorded (Click Edit to add)</span>
+                        )}
                       </span>
-                    </div>
-                    <p className="text-xs font-semibold text-blue-600">
+                    </p>
+                    <p className="text-xs font-semibold text-blue-600 mt-0.5">
                       {c.caseTitle}
                     </p>
                   </div>
                 </div>
 
                 {/* Status Badge & Action Controls */}
-                <div className="flex items-center gap-2 self-start sm:self-center">
+                <div className="flex items-center gap-2 self-start sm:self-center flex-wrap">
+                  {/* View Case Chat Button */}
+                  <Link
+                    href={`/main/advisor?caseNumber=${encodeURIComponent(c.caseNumber)}&title=${encodeURIComponent(c.caseTitle)}&caseId=${encodeURIComponent(c.id)}`}
+                    className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs transition-colors flex items-center gap-1.5 border border-blue-200/70 shadow-2xs"
+                    title="Open Case Chat & Legal Intelligence in Advisor"
+                  >
+                    <span>💬</span>
+                    <span>View Case</span>
+                  </Link>
+
+                  {/* Edit Case Button */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingCase({ ...c });
+                      setIsEditModalOpen(true);
+                    }}
+                    title="Edit case details"
+                    className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors flex items-center gap-1 border border-slate-200 cursor-pointer"
+                  >
+                    <span>✏️</span>
+                    <span>Edit</span>
+                  </button>
+
                   <button
                     onClick={() => handleToggleStatus(c.id, c.status)}
                     title="Click to toggle status"
@@ -619,6 +765,162 @@ export default function CasesPage() {
                   className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl shadow-md shadow-blue-600/20 cursor-pointer"
                 >
                   Save Case Record
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* EDIT CASE MODAL                                                      */}
+      {/* ==================================================================== */}
+      {isEditModalOpen && editingCase && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-xl w-full p-6 sm:p-7 shadow-2xl border border-slate-200 space-y-5 animate-in zoom-in-95 duration-200">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <span>✏️</span>
+                <span>Edit Case Record</span>
+              </h3>
+              <button
+                onClick={() => {
+                  setIsEditModalOpen(false);
+                  setEditingCase(null);
+                }}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center font-bold text-xs cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateCase} className="space-y-4 text-xs">
+              {/* Client Info */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Client Full Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editingCase.clientName || ""}
+                    onChange={(e) => setEditingCase({ ...editingCase, clientName: e.target.value })}
+                    placeholder="e.g. Rajesh Varma"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:bg-white focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Client Phone / Mobile</label>
+                  <input
+                    type="text"
+                    value={editingCase.clientPhone === "Not Provided" ? "" : editingCase.clientPhone || ""}
+                    onChange={(e) => setEditingCase({ ...editingCase, clientPhone: e.target.value })}
+                    placeholder="e.g. +91 98201 54321"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:bg-white focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
+
+              {/* Case Title & Number */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Case Title *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editingCase.caseTitle || ""}
+                    onChange={(e) => setEditingCase({ ...editingCase, caseTitle: e.target.value })}
+                    placeholder="e.g. Varma v. State of Maharashtra"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:bg-white focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Case / Petition Number *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editingCase.caseNumber || ""}
+                    onChange={(e) => setEditingCase({ ...editingCase, caseNumber: e.target.value })}
+                    placeholder="e.g. CRL-A/1042/2024"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:bg-white focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
+
+              {/* Court & Category */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Court / Forum</label>
+                  <input
+                    type="text"
+                    value={editingCase.court || ""}
+                    onChange={(e) => setEditingCase({ ...editingCase, court: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:bg-white focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Category</label>
+                  <input
+                    type="text"
+                    value={editingCase.category || ""}
+                    onChange={(e) => setEditingCase({ ...editingCase, category: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:bg-white focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
+
+              {/* Status & Next Hearing */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Status</label>
+                  <select
+                    value={editingCase.status || "pending"}
+                    onChange={(e) => setEditingCase({ ...editingCase, status: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:bg-white focus:outline-none focus:border-blue-500"
+                  >
+                    <option value="pending">Pending</option>
+                    <option value="completed">Completed</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Next Hearing Date</label>
+                  <input
+                    type="date"
+                    value={editingCase.nextHearing === "Date Awaited" || editingCase.nextHearing === "Disposed" ? "" : editingCase.nextHearing || ""}
+                    onChange={(e) => setEditingCase({ ...editingCase, nextHearing: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:bg-white focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
+
+              {/* Summary / Notes */}
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Case Summary / Key Arguments</label>
+                <textarea
+                  rows={2}
+                  value={editingCase.summary || ""}
+                  onChange={(e) => setEditingCase({ ...editingCase, summary: e.target.value })}
+                  placeholder="Brief synopsis of client allegations, sections involved, or prayers..."
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:bg-white focus:outline-none focus:border-blue-500 resize-none"
+                />
+              </div>
+
+              {/* Submit Buttons */}
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsEditModalOpen(false);
+                    setEditingCase(null);
+                  }}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl shadow-md shadow-blue-600/20 cursor-pointer"
+                >
+                  Save Changes
                 </button>
               </div>
             </form>
