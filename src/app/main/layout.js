@@ -229,21 +229,6 @@ export default function MainLayout({ children }) {
             <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
           </Link>
 
-          {/* Document Library & Search */}
-          <Link
-            href="/main/library"
-            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
-              pathname === "/main/library"
-                ? "bg-[#1d4ed8] text-white shadow-md shadow-blue-700/30"
-                : "text-slate-400 hover:text-white hover:bg-white/5"
-            }`}
-          >
-            <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
-            </svg>
-            <span>Judgment Library</span>
-          </Link>
-
           {/* Profile Tab */}
           <Link
             href="/main/profile"
