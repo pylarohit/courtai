@@ -58,10 +58,11 @@ export default function ProfilePage() {
           }));
         }
 
-        // Fetch live case statistics from case_records
+        // Fetch live case statistics from case_records strictly for this user
         const { data: cases } = await supabase
           .from("case_records")
-          .select("status");
+          .select("status")
+          .eq("user_id", user.id);
 
         if (cases) {
           const total = cases.length;

@@ -17,41 +17,39 @@ export default function MainLayout({ children }) {
 
   // Authentication & session detection + real-time case count
   useEffect(() => {
-    async function loadUser() {
+    async function loadUserData() {
       try {
         const {
-          data: { user },
+          data: { user: currentUser },
         } = await supabase.auth.getUser();
-        if (user) {
-          setUser(user);
+
+        if (currentUser) {
+          setUser(currentUser);
+          const { count, error } = await supabase
+            .from("case_records")
+            .select("*", { count: "exact", head: true })
+            .eq("user_id", currentUser.id);
+
+          if (!error && typeof count === "number") {
+            setCaseCount(count);
+          }
+        } else {
+          setUser(null);
+          setCaseCount(0);
         }
       } catch (err) {
-        console.error("Error loading user:", err);
+        console.error("Error loading user/case data:", err);
       }
     }
 
-    async function loadCaseCount() {
-      try {
-        const { count, error } = await supabase
-          .from("case_records")
-          .select("*", { count: "exact", head: true });
-        if (!error && typeof count === "number") {
-          setCaseCount(count);
-        }
-      } catch (e) {
-        console.error("Error loading case count:", e);
-      }
-    }
-
-    loadUser();
-    loadCaseCount();
+    loadUserData();
 
     const channel = supabase
       .channel(`sidebar_cases_${Date.now()}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "case_records" },
-        () => loadCaseCount()
+        () => loadUserData()
       )
       .subscribe((status) => {
         if (status === "CHANNEL_ERROR") {
@@ -64,8 +62,10 @@ export default function MainLayout({ children }) {
     } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!session) {
         setUser(null);
+        setCaseCount(0);
       } else {
         setUser(session.user);
+        loadUserData();
       }
     });
 
@@ -84,8 +84,9 @@ export default function MainLayout({ children }) {
   const displayName =
     user?.user_metadata?.full_name ||
     user?.user_metadata?.name ||
-    "Rohit Pyla";
-  const displayEmail = user?.email || "pylarohit123@gmail.com";
+    user?.email?.split("@")[0] ||
+    "Counsel";
+  const displayEmail = user?.email || "";
 
   // Determine active breadcrumb name from pathname
   const getBreadcrumbTitle = () => {

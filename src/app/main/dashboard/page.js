@@ -26,18 +26,32 @@ export default function DashboardPage() {
         data: { user },
       } = await supabase.auth.getUser();
 
-      if (user) {
-        setUserName(
-          user.user_metadata?.full_name ||
-          user.user_metadata?.name ||
-          "Counsel"
-        );
+      if (!user) {
+        setUserName("Counsel");
+        setStats({
+          totalCases: 0,
+          pendingCases: 0,
+          completedCases: 0,
+          upcomingHearingsCount: 0,
+          nextHearingText: "None Scheduled",
+          nextHearingCourt: "Add to Hearing Diary",
+        });
+        setRecentCases([]);
+        return;
       }
 
-      // Fetch Case counts
+      setUserName(
+        user.user_metadata?.full_name ||
+        user.user_metadata?.name ||
+        user.email?.split("@")[0] ||
+        "Counsel"
+      );
+
+      // Fetch Case counts strictly for current user
       const { data: cases } = await supabase
         .from("case_records")
         .select("*")
+        .eq("user_id", user.id)
         .order("created_at", { ascending: false });
 
       const totalCases = cases?.length || 0;
@@ -45,10 +59,11 @@ export default function DashboardPage() {
       const completedCases = cases?.filter((c) => c.status === "completed").length || 0;
       setRecentCases(cases?.slice(0, 3) || []);
 
-      // Fetch Next Hearing
+      // Fetch Next Hearing strictly for current user
       const { data: hearings } = await supabase
         .from("hearing_dates")
         .select("*")
+        .eq("user_id", user.id)
         .order("hearing_date", { ascending: true })
         .limit(1);
 

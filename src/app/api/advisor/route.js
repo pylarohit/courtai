@@ -700,13 +700,22 @@ Use this exact schema:
   }
 }
 
-export async function GET() {
+export async function GET(request) {
   try {
+    const { searchParams } = new URL(request.url);
+    const userId = searchParams.get("userId");
+
+    // Strict privacy: if no userId is provided, return empty list rather than exposing global history
+    if (!userId) {
+      return NextResponse.json({ success: true, data: [] });
+    }
+
     const { data, error } = await supabase
       .from("advisor_sessions")
       .select("*")
+      .eq("user_id", userId)
       .order("created_at", { ascending: false })
-      .limit(30);
+      .limit(50);
 
     if (error) {
       return NextResponse.json({ success: false, error: error.message, data: [] });
@@ -765,11 +774,13 @@ export async function DELETE(request) {
   try {
     const { searchParams } = new URL(request.url);
     let id = searchParams.get("id");
+    let userId = searchParams.get("userId");
 
     if (!id) {
       try {
         const body = await request.json();
         id = body?.id;
+        if (!userId) userId = body?.userId;
       } catch {
         // body not present
       }
@@ -782,10 +793,12 @@ export async function DELETE(request) {
       );
     }
 
-    const { error } = await supabase
-      .from("advisor_sessions")
-      .delete()
-      .eq("id", id);
+    let deleteQuery = supabase.from("advisor_sessions").delete().eq("id", id);
+    if (userId) {
+      deleteQuery = deleteQuery.eq("user_id", userId);
+    }
+
+    const { error } = await deleteQuery;
 
     if (error) {
       return NextResponse.json(

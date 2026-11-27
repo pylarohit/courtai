@@ -36,9 +36,19 @@ export default function CasesPage() {
   // --------------------------------------------------------------------------
   const fetchCases = async () => {
     try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        setCasesList([]);
+        return;
+      }
+
       const { data, error } = await supabase
         .from("case_records")
         .select("*")
+        .eq("user_id", user.id)
         .order("created_at", { ascending: false });
 
       if (error) {
@@ -137,6 +147,7 @@ export default function CasesPage() {
       if (insertPayload.next_hearing_date && /^\d{4}-\d{2}-\d{2}$/.test(insertPayload.next_hearing_date)) {
         try {
           const hearingPayload = {
+            user_id: user?.id || null,
             case_title: insertPayload.case_title,
             case_number: insertPayload.case_number,
             client_name: insertPayload.client_name,
@@ -222,13 +233,19 @@ export default function CasesPage() {
     );
 
     try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) return;
+
       await supabase
         .from("case_records")
         .update({
           status: newStatus,
           stage: newStage,
         })
-        .eq("id", caseId);
+        .eq("id", caseId)
+        .eq("user_id", user.id);
     } catch (err) {
       console.error("Error updating case status:", err);
     }
@@ -243,7 +260,16 @@ export default function CasesPage() {
     setCasesList((prev) => prev.filter((c) => c.id !== caseId));
 
     try {
-      await supabase.from("case_records").delete().eq("id", caseId);
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) return;
+
+      await supabase
+        .from("case_records")
+        .delete()
+        .eq("id", caseId)
+        .eq("user_id", user.id);
     } catch (err) {
       console.error("Error deleting case:", err);
     }
@@ -257,7 +283,13 @@ export default function CasesPage() {
     if (!editingCase) return;
 
     try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) return;
+
       const updatePayload = {
+        user_id: user.id,
         client_name: editingCase.clientName?.trim() || "Client",
         client_phone: editingCase.clientPhone?.trim() || null,
         client_email: editingCase.clientEmail?.trim() || null,
@@ -275,7 +307,8 @@ export default function CasesPage() {
       const { error } = await supabase
         .from("case_records")
         .update(updatePayload)
-        .eq("id", editingCase.id);
+        .eq("id", editingCase.id)
+        .eq("user_id", user.id);
 
       if (error) {
         console.warn("Update notice:", error.message);
@@ -285,6 +318,7 @@ export default function CasesPage() {
       if (updatePayload.next_hearing_date && /^\d{4}-\d{2}-\d{2}$/.test(updatePayload.next_hearing_date)) {
         try {
           const hearingPayload = {
+            user_id: user.id,
             case_title: updatePayload.case_title,
             case_number: updatePayload.case_number,
             client_name: updatePayload.client_name,
@@ -322,7 +356,8 @@ export default function CasesPage() {
               },
             },
           })
-          .eq("title", updatePayload.case_title);
+          .eq("title", updatePayload.case_title)
+          .eq("user_id", user.id);
       } catch (advErr) {
         console.warn("advisor_sessions sync notice:", advErr);
       }

@@ -82,11 +82,20 @@ export async function POST(request) {
   }
 }
 
-export async function GET() {
+export async function GET(request) {
   try {
+    const { searchParams } = new URL(request.url);
+    const userId = searchParams.get("userId");
+
+    // Strict privacy: if no userId is provided, return empty list rather than exposing all records
+    if (!userId) {
+      return NextResponse.json({ success: true, data: [] });
+    }
+
     const { data, error } = await supabase
       .from("case_records")
       .select("*")
+      .eq("user_id", userId)
       .order("created_at", { ascending: false });
 
     if (error) {

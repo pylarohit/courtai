@@ -170,7 +170,16 @@ export default function AdvisorPage() {
   const loadHistory = async () => {
     setIsHistoryLoading(true);
     try {
-      const res = await fetch("/api/advisor");
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        setHistoryList([]);
+        return;
+      }
+
+      const res = await fetch(`/api/advisor?userId=${encodeURIComponent(user.id)}`);
       const json = await res.json();
 
       if (json.success && Array.isArray(json.data)) {
@@ -199,13 +208,19 @@ export default function AdvisorPage() {
     if (!paramCaseNum && !paramTitle && !paramCaseId) return;
 
     try {
-      // 1. Fetch latest case_record FIRST so we have the absolute latest edits!
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) return;
+
+      // 1. Fetch latest case_record FIRST so we have the absolute latest edits strictly for this user!
       let caseRec = null;
       if (paramCaseId && !paramCaseId.startsWith("local-") && !paramCaseId.startsWith("CASE-")) {
         const { data } = await supabase
           .from("case_records")
           .select("*")
           .eq("id", paramCaseId)
+          .eq("user_id", user.id)
           .limit(1);
         if (data && data.length > 0) caseRec = data[0];
       }
@@ -214,6 +229,7 @@ export default function AdvisorPage() {
           .from("case_records")
           .select("*")
           .eq("case_number", paramCaseNum.trim())
+          .eq("user_id", user.id)
           .limit(1);
         if (data && data.length > 0) caseRec = data[0];
       }
@@ -222,11 +238,12 @@ export default function AdvisorPage() {
           .from("case_records")
           .select("*")
           .eq("case_title", paramTitle.trim())
+          .eq("user_id", user.id)
           .limit(1);
         if (data && data.length > 0) caseRec = data[0];
       }
 
-      // 2. Try finding corresponding advisor_sessions (matching by title)
+      // 2. Try finding corresponding advisor_sessions (matching by title for this user)
       let advData = null;
       const searchTitle = caseRec?.case_title || paramTitle;
       if (searchTitle) {
@@ -234,6 +251,7 @@ export default function AdvisorPage() {
           .from("advisor_sessions")
           .select("*")
           .eq("title", searchTitle)
+          .eq("user_id", user.id)
           .order("created_at", { ascending: false })
           .limit(1);
         if (data && data.length > 0) advData = data[0];
@@ -407,10 +425,15 @@ export default function AdvisorPage() {
         });
       }
 
+      const {
+        data: { user: currentUser },
+      } = await supabase.auth.getUser();
+
       const res = await fetch("/api/advisor", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          userId: currentUser?.id || null,
           query: currentQuery,
           fileBase64,
           fileType,
@@ -545,11 +568,19 @@ export default function AdvisorPage() {
     }
 
     try {
+      const {
+        data: { user: currentUser },
+      } = await supabase.auth.getUser();
+
       // 1. Delete from Supabase client directly
-      await supabase.from("advisor_sessions").delete().eq("id", id);
+      let deleteQuery = supabase.from("advisor_sessions").delete().eq("id", id);
+      if (currentUser?.id) {
+        deleteQuery = deleteQuery.eq("user_id", currentUser.id);
+      }
+      await deleteQuery;
 
       // 2. Also call API route to ensure server-side deletion
-      await fetch(`/api/advisor?id=${encodeURIComponent(id)}`, {
+      await fetch(`/api/advisor?id=${encodeURIComponent(id)}${currentUser?.id ? `&userId=${encodeURIComponent(currentUser.id)}` : ""}`, {
         method: "DELETE",
       });
     } catch (err) {
@@ -562,7 +593,12 @@ export default function AdvisorPage() {
   // --------------------------------------------------------------------------
   const checkExistingCaseRecord = async (caseNum, caseTitle) => {
     try {
-      let query = supabase.from("case_records").select("*");
+      const {
+        data: { user: currentUser },
+      } = await supabase.auth.getUser();
+      if (!currentUser) return;
+
+      let query = supabase.from("case_records").select("*").eq("user_id", currentUser.id);
       if (caseNum && typeof caseNum === "string" && !caseNum.toLowerCase().includes("not specified") && caseNum.length >= 3) {
         query = query.eq("case_number", caseNum.trim());
       } else if (caseTitle && typeof caseTitle === "string" && caseTitle.length >= 3) {
@@ -749,18 +785,25 @@ export default function AdvisorPage() {
         summary: formData.summary?.trim() || "Case record imported from CourtAI Advisor.",
       };
 
-      // 1. Check if record already exists in case_records; if so, update, otherwise insert
-      const { data: existingCases } = await supabase
+      // 1. Check if record already exists in case_records for this user; if so, update, otherwise insert
+      let existingCasesQuery = supabase
         .from("case_records")
         .select("id")
-        .eq("case_number", insertPayload.case_number)
-        .limit(1);
+        .eq("case_number", insertPayload.case_number);
+      if (user?.id) {
+        existingCasesQuery = existingCasesQuery.eq("user_id", user.id);
+      }
+      const { data: existingCases } = await existingCasesQuery.limit(1);
 
       if (existingCases && existingCases.length > 0) {
-        await supabase
+        let updateQuery = supabase
           .from("case_records")
           .update(insertPayload)
           .eq("id", existingCases[0].id);
+        if (user?.id) {
+          updateQuery = updateQuery.eq("user_id", user.id);
+        }
+        await updateQuery;
       } else {
         const { error } = await supabase
           .from("case_records")
@@ -853,7 +896,7 @@ export default function AdvisorPage() {
 
       // 3. Update advisor_sessions in Supabase if session exists
       if (activeResult?.id && !activeResult.id.toString().startsWith("local-") && !activeResult.id.toString().startsWith("CASE-")) {
-        await supabase
+        let updateSessionQuery = supabase
           .from("advisor_sessions")
           .update({
             title: formData.caseTitle,
@@ -873,6 +916,11 @@ export default function AdvisorPage() {
             },
           })
           .eq("id", activeResult.id);
+
+        if (user?.id) {
+          updateSessionQuery = updateSessionQuery.eq("user_id", user.id);
+        }
+        await updateSessionQuery;
       }
 
       setIsCaseRecordModalOpen(false);
@@ -934,15 +982,19 @@ export default function AdvisorPage() {
           const caseNum = activeResult?.caseNumber;
           const caseTitle = activeResult?.title;
           if (caseNum && !caseNum.toLowerCase().includes("not specified") && caseNum.length >= 3) {
-            await supabase
+            let crUpdate = supabase
               .from("case_records")
               .update({ next_hearing_date: dateToSave })
               .eq("case_number", caseNum.trim());
+            if (user?.id) crUpdate = crUpdate.eq("user_id", user.id);
+            await crUpdate;
           } else if (caseTitle && caseTitle.length >= 3) {
-            await supabase
+            let crUpdate = supabase
               .from("case_records")
               .update({ next_hearing_date: dateToSave })
               .eq("case_title", caseTitle.trim());
+            if (user?.id) crUpdate = crUpdate.eq("user_id", user.id);
+            await crUpdate;
           }
         } catch (cErr) {
           console.warn("Notice syncing case_records next_hearing_date:", cErr);

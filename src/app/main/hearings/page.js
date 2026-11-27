@@ -32,16 +32,27 @@ export default function HearingsPage() {
   // --------------------------------------------------------------------------
   const fetchHearings = async () => {
     try {
-      // 1. Fetch from hearing_dates
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        setHearings([]);
+        return;
+      }
+
+      // 1. Fetch from hearing_dates strictly for current user
       const { data: hData, error: hError } = await supabase
         .from("hearing_dates")
         .select("*")
+        .eq("user_id", user.id)
         .order("hearing_date", { ascending: true });
 
-      // 2. Fetch from case_records that have a next_hearing_date
+      // 2. Fetch from case_records strictly for current user that have a next_hearing_date
       const { data: cData, error: cError } = await supabase
         .from("case_records")
         .select("*")
+        .eq("user_id", user.id)
         .not("next_hearing_date", "is", null);
 
       if (hError) console.warn("Notice: hearing_dates query returned:", hError.message);
@@ -315,14 +326,24 @@ export default function HearingsPage() {
     setHearings((prev) => prev.filter((h) => h.id !== hearingId));
 
     try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) return;
+
       if (source === "case_records" && typeof hearingId === "string" && hearingId.startsWith("case-")) {
         const realId = hearingId.replace("case-", "");
         await supabase
           .from("case_records")
           .update({ next_hearing_date: null })
-          .eq("id", realId);
+          .eq("id", realId)
+          .eq("user_id", user.id);
       } else {
-        await supabase.from("hearing_dates").delete().eq("id", hearingId);
+        await supabase
+          .from("hearing_dates")
+          .delete()
+          .eq("id", hearingId)
+          .eq("user_id", user.id);
       }
     } catch (err) {
       console.error("Error removing hearing:", err);
