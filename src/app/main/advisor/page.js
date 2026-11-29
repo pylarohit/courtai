@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { supabase } from "@/lib/supabase";
+import { AuroraText } from "@/components/ui/aurora-text";
 
 // ============================================================================
 // COURTAI — ADVANCED JUDICIAL INTELLIGENCE & LEGAL RESEARCH SYSTEM
@@ -126,6 +127,8 @@ export default function AdvisorPage() {
   // History sessions list (fetched from Supabase / API)
   const [historyList, setHistoryList] = useState([]);
   const [isHistoryLoading, setIsHistoryLoading] = useState(true);
+  const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
+  const [historySearchQuery, setHistorySearchQuery] = useState("");
 
   // Case Record integration state
   const [isCaseRecordModalOpen, setIsCaseRecordModalOpen] = useState(false);
@@ -146,23 +149,6 @@ export default function AdvisorPage() {
     stage: "Under Proceedings",
     summary: "",
   });
-
-  // Suggested Prompts pool
-  const promptPresets = [
-    [
-      "What's the standard for regular bail under Section 439 CrPC?",
-      "Summarize landmark judgment on Sec 302 IPC circumstantial evidence chain",
-      "Grounds to set aside domestic arbitral award under Section 34",
-      "Strict compliance checklist for notice of appearance under Sec 41A CrPC",
-    ],
-    [
-      "Evidentiary threshold for Section 27 Indian Evidence Act recovery memo",
-      "Essential ingredients for quashing FIR under Section 482 CrPC",
-      "Doctrine of promissory estoppel against government agencies under Art 226",
-      "Interim relief standards under Section 9 of Arbitration and Conciliation Act",
-    ],
-  ];
-  const [promptGroupIndex, setPromptGroupIndex] = useState(0);
 
   // --------------------------------------------------------------------------
   // 1. LOAD HISTORY FROM SUPABASE & REAL-TIME LISTENER
@@ -1052,33 +1038,262 @@ export default function AdvisorPage() {
     rawHearingDate && rawHearingDate !== "Not mentioned in document" ? rawHearingDate : null;
   const hasDetectedHearingDate = Boolean(detectedHearingDate && !forceManualDate);
 
+  const filteredHistoryList = historyList.filter((item) => {
+    if (!historySearchQuery.trim()) return true;
+    const q = historySearchQuery.toLowerCase();
+    return (
+      (item.title || "").toLowerCase().includes(q) ||
+      (item.category || "").toLowerCase().includes(q) ||
+      (item.caseNumber || "").toLowerCase().includes(q)
+    );
+  });
+
   return (
-    <div className="max-w-6xl mx-auto space-y-10 pb-16">
+    <div className="max-w-6xl mx-auto space-y-8 pb-16 relative">
       
+      {/* ================================================================== */}
+      {/* 1. SLIDE-OUT HISTORY TRIGGER BUTTON (Pinned to Right Edge, Up)     */}
+      {/* ================================================================== */}
+      <button
+        type="button"
+        onClick={() => setIsHistoryDrawerOpen(true)}
+        title="Open Case History & Past Briefings"
+        className="fixed right-0 top-20 sm:top-24 z-40 bg-[#0B132B] hover:bg-blue-600 text-white pl-3.5 pr-2.5 py-3 rounded-l-2xl shadow-xl flex items-center gap-2 transition-all transform hover:-translate-x-1 cursor-pointer group border-y border-l border-slate-700/80 select-none"
+      >
+        <span className="text-xs text-slate-400 group-hover:text-white transition-colors">‹</span>
+        <div className="flex flex-col text-right">
+          <span className="text-xs font-bold tracking-tight leading-none">History</span>
+          <span className="text-[10px] text-blue-300 font-mono font-bold mt-0.5">
+            {historyList.length} {historyList.length === 1 ? "Case" : "Cases"}
+          </span>
+        </div>
+        <span className="text-base group-hover:scale-110 transition-transform">📜</span>
+      </button>
+
+      {/* ================================================================== */}
+      {/* 2. SLIDE-OUT RIGHT HISTORY SIDEBAR DRAWER                          */}
+      {/* ================================================================== */}
+      {/* Backdrop */}
+      {isHistoryDrawerOpen && (
+        <div
+          onClick={() => setIsHistoryDrawerOpen(false)}
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 transition-opacity animate-in fade-in duration-200"
+        />
+      )}
+
+      {/* Drawer Panel on Right */}
+      <div
+        className={`fixed top-0 bottom-0 right-0 z-50 w-full max-w-[360px] sm:max-w-[420px] bg-white shadow-2xl border-l border-slate-200 flex flex-col transition-transform duration-300 ease-in-out ${
+          isHistoryDrawerOpen ? "translate-x-0" : "translate-x-full"
+        }`}
+      >
+        {/* Drawer Header */}
+        <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/80">
+          <div className="flex items-center gap-2.5">
+            <span className="text-2xl">📜</span>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="font-extrabold text-slate-900 text-sm sm:text-base tracking-tight">
+                  Case Briefing History
+                </h3>
+                <span className="text-xs bg-blue-100 text-blue-700 font-mono font-bold px-2 py-0.5 rounded-full">
+                  {historyList.length}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400">Click any card to load full analysis</p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsHistoryDrawerOpen(false)}
+            className="w-8 h-8 rounded-xl bg-white hover:bg-slate-200 text-slate-500 hover:text-slate-900 flex items-center justify-center transition-colors cursor-pointer border border-slate-200 shadow-2xs font-bold text-sm"
+            title="Close History Sidebar"
+          >
+            ✕
+          </button>
+        </div>
+
+        {/* Search Bar inside Drawer */}
+        <div className="p-3 border-b border-slate-100 bg-white">
+          <div className="relative">
+            <input
+              type="text"
+              value={historySearchQuery}
+              onChange={(e) => setHistorySearchQuery(e.target.value)}
+              placeholder="Search history by title, category, section..."
+              className="w-full pl-8 pr-7 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-hidden focus:border-blue-500 transition-all placeholder:text-slate-400"
+            />
+            <span className="absolute left-2.5 top-2.5 text-slate-400 text-xs">🔍</span>
+            {historySearchQuery && (
+              <button
+                type="button"
+                onClick={() => setHistorySearchQuery("")}
+                className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600 text-xs font-bold"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Scrollable History List */}
+        <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3">
+          {isHistoryLoading ? (
+            <div className="space-y-3">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="bg-slate-50 rounded-2xl p-4 border border-slate-200/60 animate-pulse h-28 space-y-2">
+                  <div className="w-16 h-3 bg-slate-200 rounded-full" />
+                  <div className="w-3/4 h-4 bg-slate-200 rounded" />
+                  <div className="w-full h-6 bg-slate-100 rounded" />
+                </div>
+              ))}
+            </div>
+          ) : filteredHistoryList.length === 0 ? (
+            <div className="py-12 text-center text-slate-400 space-y-2 px-4">
+              <span className="text-3xl block">📁</span>
+              <p className="text-xs font-semibold text-slate-600">
+                {historySearchQuery ? "No matching history found." : "No previous prompts yet."}
+              </p>
+              <p className="text-[11px] text-slate-400">
+                {historySearchQuery
+                  ? "Try a different search keyword."
+                  : "Submit your first query or upload a judgment above to generate legal intelligence."}
+              </p>
+            </div>
+          ) : (
+            filteredHistoryList.map((item) => (
+              <div
+                key={item.id}
+                onClick={() => {
+                  handleOpenHistoryCard(item);
+                  setIsHistoryDrawerOpen(false);
+                }}
+                className="bg-white rounded-2xl p-4 border border-slate-200 hover:border-blue-400 hover:shadow-md transition-all duration-200 cursor-pointer flex flex-col justify-between group space-y-2"
+              >
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[9px] font-bold tracking-wider text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-full uppercase">
+                      {item.category || "CRIMINAL LAW"}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] text-slate-400 font-medium">
+                        {new Date(item.created_at || Date.now()).toLocaleDateString("en-GB", {
+                          day: "2-digit",
+                          month: "short",
+                        })}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => handleDeleteHistoryCard(e, item.id)}
+                        title="Delete this analysis"
+                        className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                      >
+                        <svg xmlns="http://www.w3.org/2000/svg" className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <h4 className="text-xs sm:text-sm font-bold text-slate-900 group-hover:text-blue-600 transition-colors mt-1.5 line-clamp-2 leading-snug">
+                    {item.title}
+                  </h4>
+
+                  <p className="text-[11px] text-slate-500 mt-1 line-clamp-2 leading-relaxed">
+                    {getSummarySnippet(item.summary)}
+                  </p>
+
+                  {/* Section Badges */}
+                  {(() => {
+                    const hInfo = item.hearing_info || {};
+                    const sections = item.caseRelatedSections || hInfo.caseRelatedSections || item.statutes || hInfo.statutes || [];
+                    if (!Array.isArray(sections) || sections.length === 0) return null;
+                    return (
+                      <div className="flex flex-wrap items-center gap-1 mt-2">
+                        {sections.slice(0, 2).map((sec, sIdx) => (
+                          <span key={sIdx} className="text-[9px] font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200/70">
+                            ⚖️ {typeof sec === "object" ? sec.section : sec}
+                          </span>
+                        ))}
+                        {sections.length > 2 && (
+                          <span className="text-[9px] text-slate-400 font-medium">+{sections.length - 2}</span>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                  <div className="flex items-center gap-1 font-medium">
+                    <span>📖</span>
+                    <span>
+                      {item.citation_count || (Array.isArray(item.citations) ? item.citations.length : 4)} citations
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-0.5 bg-amber-50 text-amber-700 px-1.5 py-0.5 rounded border border-amber-200/60 font-bold text-[10px]">
+                    <span>⭐</span>
+                    <span>{item.rating || 4.9}</span>
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Drawer Footer */}
+        <div className="p-3 border-t border-slate-100 bg-slate-50/70">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveResult(null);
+              setQuery("");
+              setAttachedFile(null);
+              setIsHistoryDrawerOpen(false);
+            }}
+            className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+          >
+            <span>+</span>
+            <span>New Research Session</span>
+          </button>
+        </div>
+      </div>
+
       {/* ================================================================== */}
       {/* 1. HERO VIEW (Clean Search Input & History Cards)                  */}
       {/* ================================================================== */}
       {!activeResult ? (
-        <div className="space-y-8 pt-4">
+        <div className="space-y-8 pt-2">
           
-          {/* Centered Heading */}
-          <div className="text-center space-y-2.5 max-w-2xl mx-auto">
-            <h1 className="text-3xl sm:text-4xl lg:text-[42px] font-extrabold text-slate-900 tracking-tight leading-tight">
-              Hi! I&apos;m your Legal Advisor.
-            </h1>
-            <p className="text-2xl sm:text-3xl font-bold text-slate-800 tracking-tight">
-              How can I help you today?
-            </p>
-            <p className="text-xs sm:text-sm text-slate-400 font-medium pt-1">
-              Ask legal questions or attach a court judgment PDF for simple &amp; point-wise intelligence.
-            </p>
+          {/* Centered Heading with Big Blended Chatbot GIF */}
+          <div className="text-center space-y-4 max-w-2xl mx-auto">
+            {/* Big Seamless Chatbot GIF without any border or background */}
+            <div className="flex justify-center items-center">
+              <img
+                src="/chatbot.gif"
+                alt="CourtAI Legal Advisor"
+                className="w-64 sm:w-80 md:w-96 max-w-full h-auto object-contain mix-blend-multiply pointer-events-none select-none"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <h1 className="text-3xl sm:text-4xl lg:text-[42px] font-extrabold tracking-tight leading-tight">
+                <AuroraText>Hi! I&apos;m your Legal Advisor.</AuroraText>
+              </h1>
+              <p className="text-2xl sm:text-3xl font-bold text-slate-800 tracking-tight">
+                How can I help you today?
+              </p>
+              <p className="text-xs sm:text-sm text-slate-500 font-medium max-w-lg mx-auto pt-1 leading-relaxed">
+                Ask legal questions, query statutory provisions, or attach a court judgment PDF for simple &amp; point-wise judicial intelligence.
+              </p>
+            </div>
           </div>
 
           {/* Central Input Box */}
           <div className="max-w-3xl mx-auto">
             <form
               onSubmit={handleSubmitQuery}
-              className="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200/90 shadow-lg shadow-slate-100 hover:shadow-xl transition-all space-y-3"
+              className="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200/90 shadow-lg shadow-slate-100/70 hover:shadow-xl transition-all space-y-3"
             >
               <textarea
                 value={query}
@@ -1133,13 +1348,11 @@ export default function AdvisorPage() {
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     title="Attach Court Judgment / PDF"
-                    className="w-9 h-9 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 flex items-center justify-center font-bold text-base transition-colors cursor-pointer"
+                    className="h-9 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 flex items-center gap-1.5 font-bold text-xs transition-colors cursor-pointer"
                   >
-                    +
+                    <span className="text-base leading-none">+</span>
+                    <span>Attach Judgment File</span>
                   </button>
-                  <span className="text-xs text-slate-400 font-medium hidden sm:inline">
-                    Attach Judgment File
-                  </span>
                 </div>
 
                 <button
@@ -1162,180 +1375,23 @@ export default function AdvisorPage() {
               </div>
             </form>
 
-            {/* Loading Indicator */}
+            {/* Loading Indicator with chatbot.gif */}
             {isLoading && (
-              <div className="mt-4 p-4 rounded-2xl bg-blue-50/80 border border-blue-200/60 flex items-center gap-3 text-xs sm:text-sm text-blue-900 animate-pulse">
-                <span className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin shrink-0" />
-                <span>
-                  {attachedFile
-                    ? `⚖️ Reading and analyzing court judgment document "${attachedFile.name}" with CourtAI...`
-                    : "⚖️ CourtAI is extracting point-wise summaries, citations, and legal takeaways..."}
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Latest Prompts Section */}
-          <div className="max-w-3xl mx-auto space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900">Latest Prompts</h3>
-              <button
-                type="button"
-                onClick={() => setPromptGroupIndex((prev) => (prev + 1) % promptPresets.length)}
-                className="text-xs text-blue-600 hover:text-blue-700 font-semibold flex items-center gap-1 cursor-pointer transition-colors"
-              >
-                <span>🔄</span>
-                <span>Refresh Prompts</span>
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              {promptPresets[promptGroupIndex].map((p, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => {
-                    setQuery(p);
-                    window.scrollTo({ top: 100, behavior: "smooth" });
-                  }}
-                  className="w-full text-left px-4 py-2.5 rounded-full bg-white border border-slate-200/80 hover:border-blue-400 hover:shadow-xs transition-all text-xs sm:text-sm text-slate-700 flex items-center gap-2 cursor-pointer group"
-                >
-                  <span className="text-amber-500 group-hover:scale-110 transition-transform">✨</span>
-                  <span className="group-hover:text-blue-600 transition-colors truncate">{p}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Recent History Cards Grid */}
-          <div className="space-y-4 pt-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <h3 className="text-base sm:text-lg font-bold text-slate-900">
-                  Recent Legal Insights &amp; Analysis History
-                </h3>
-                <span className="text-xs bg-slate-200/80 text-slate-700 font-mono font-bold px-2 py-0.5 rounded-full">
-                  {historyList.length}
-                </span>
-              </div>
-              <span className="text-xs text-slate-400 font-medium">
-                Click any card to open full analysis
-              </span>
-            </div>
-
-            {isHistoryLoading ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {[1, 2].map((i) => (
-                  <div key={i} className="bg-white rounded-3xl p-6 border border-slate-200 animate-pulse h-48 space-y-3">
-                    <div className="w-20 h-5 bg-slate-200 rounded-full"></div>
-                    <div className="w-3/4 h-5 bg-slate-200 rounded"></div>
-                    <div className="w-full h-12 bg-slate-100 rounded"></div>
+              <div className="mt-4 p-4 sm:p-5 rounded-3xl bg-gradient-to-r from-blue-50 via-indigo-50/70 to-blue-50 border border-blue-200/80 shadow-md flex items-center gap-4 text-xs sm:text-sm text-blue-900 animate-in fade-in duration-300">
+                <div className="w-12 h-12 rounded-2xl overflow-hidden border border-blue-300 shadow-xs shrink-0 bg-white">
+                  <img src="/chatbot.gif" alt="AI Thinking" className="w-full h-full object-cover" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 font-bold text-blue-950">
+                    <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-ping" />
+                    <span>AI Counsel Analyzing Matter...</span>
                   </div>
-                ))}
-              </div>
-            ) : historyList.length === 0 ? (
-              <div className="bg-white rounded-3xl p-10 text-center border border-slate-200 shadow-xs">
-                <p className="text-sm font-semibold text-slate-600">No previous prompts yet.</p>
-                <p className="text-xs text-slate-400 mt-1">Submit your first query or upload a judgment above to generate legal intelligence.</p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-4">
-                {historyList.map((item) => (
-                  <div
-                    key={item.id}
-                    onClick={() => handleOpenHistoryCard(item)}
-                    className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/90 hover:border-blue-400 hover:shadow-lg transition-all duration-200 cursor-pointer flex flex-col justify-between group space-y-3"
-                  >
-                    <div>
-                      {/* Purple Category Badge & Card Actions */}
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-bold tracking-wider text-purple-700 bg-purple-50 border border-purple-200 px-3 py-1 rounded-full uppercase">
-                          {item.category || "CRIMINAL LAW"}
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[11px] text-slate-400 font-medium">
-                            {new Date(item.created_at || Date.now()).toLocaleDateString("en-GB", {
-                              day: "2-digit",
-                              month: "short",
-                            })}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={(e) => handleDeleteHistoryCard(e, item.id)}
-                            title="Delete this case analysis"
-                            className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-100 transition-colors cursor-pointer flex items-center justify-center"
-                          >
-                            <svg
-                              xmlns="http://www.w3.org/2000/svg"
-                              className="w-3.5 h-3.5"
-                              fill="none"
-                              viewBox="0 0 24 24"
-                              stroke="currentColor"
-                              strokeWidth={2}
-                            >
-                              <path
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                              />
-                            </svg>
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Card Title */}
-                      <h4 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-blue-600 transition-colors mt-2.5 line-clamp-2 leading-snug">
-                        {item.title}
-                      </h4>
-
-                      {/* Card Preview Snippet */}
-                      <p className="text-xs text-slate-500 mt-2 line-clamp-2 leading-relaxed">
-                        {getSummarySnippet(item.summary)}
-                      </p>
-
-                      {/* Case-Related Sections Quick Badges on History Card */}
-                      {(() => {
-                        const hInfo = item.hearing_info || {};
-                        const sections = item.caseRelatedSections || hInfo.caseRelatedSections || item.statutes || hInfo.statutes || [];
-                        if (!Array.isArray(sections) || sections.length === 0) return null;
-                        return (
-                          <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
-                            {sections.slice(0, 3).map((sec, sIdx) => (
-                              <span
-                                key={sIdx}
-                                className="text-[10px] font-bold text-blue-700 bg-blue-50/90 px-2 py-0.5 rounded-md border border-blue-200/70"
-                              >
-                                ⚖️ {typeof sec === "object" ? sec.section : sec}
-                              </span>
-                            ))}
-                            {sections.length > 3 && (
-                              <span className="text-[10px] text-slate-400 font-medium">
-                                +{sections.length - 3} more
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })()}
-                    </div>
-
-                    {/* Bottom Card Footer */}
-                    <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-                      <div className="flex items-center gap-1.5 font-medium">
-                        <span className="text-slate-400">📖</span>
-                        <span>
-                          {item.citation_count ||
-                            (Array.isArray(item.citations) ? item.citations.length : 4)}{" "}
-                          citations
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-1 bg-amber-50 text-amber-700 px-2 py-0.5 rounded-lg border border-amber-200/60 font-bold text-[11px]">
-                        <span>⭐</span>
-                        <span>{item.rating || 4.9}</span>
-                      </div>
-                    </div>
-                  </div>
-                ))}
+                  <p className="text-blue-700 text-xs mt-1 truncate">
+                    {attachedFile
+                      ? `Reviewing "${attachedFile.name}" — extracting governing sections, citations & hearing dates...`
+                      : "Formulating point-wise judicial summary, citations & strategic counsel takeaways..."}
+                  </p>
+                </div>
               </div>
             )}
           </div>
@@ -1347,19 +1403,25 @@ export default function AdvisorPage() {
         /* ================================================================ */
         <div className="space-y-6 pt-2 animate-in fade-in duration-300">
           
-          {/* Top Navigation Bar */}
+          {/* Top Navigation Bar with chatbot.gif */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 sm:p-5 rounded-3xl border border-slate-200/80 shadow-xs">
-            <div>
-              <button
-                type="button"
-                onClick={handleCloseResult}
-                className="text-xs text-blue-600 hover:text-blue-700 font-bold flex items-center gap-1.5 mb-1 cursor-pointer"
-              >
-                ← Back to Advisor Home &amp; History
-              </button>
-              <h2 className="text-lg sm:text-xl font-bold text-slate-900">
-                {activeResult.title}
-              </h2>
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-12 h-12 rounded-2xl overflow-hidden border border-blue-200 shadow-xs shrink-0 bg-white relative">
+                <img src="/chatbot.gif" alt="CourtAI Legal Advisor" className="w-full h-full object-cover" />
+                <span className="absolute bottom-0.5 right-0.5 w-3 h-3 bg-emerald-500 border-2 border-white rounded-full" />
+              </div>
+              <div className="min-w-0">
+                <button
+                  type="button"
+                  onClick={handleCloseResult}
+                  className="text-xs text-blue-600 hover:text-blue-700 font-bold flex items-center gap-1.5 mb-0.5 cursor-pointer"
+                >
+                  ← Back to Advisor Home &amp; History
+                </button>
+                <h2 className="text-base sm:text-xl font-extrabold text-slate-900 tracking-tight truncate">
+                  {activeResult.title}
+                </h2>
+              </div>
             </div>
 
             <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
@@ -2130,21 +2192,46 @@ export default function AdvisorPage() {
             )}
           </div>
 
-          {/* Follow-up Query Bar */}
-          <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3">
-            <div>
-              <h4 className="text-sm font-bold text-slate-900">Have questions about this case?</h4>
-              <p className="text-xs text-slate-400">Ask a follow-up query to deepen your arguments or prepare rebuttal points.</p>
+          {/* Follow-up Query Bar with chatbot.gif */}
+          <div className="bg-gradient-to-r from-blue-50/90 via-indigo-50/60 to-white rounded-3xl p-5 sm:p-6 border border-blue-200/80 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <div className="w-12 h-12 rounded-2xl overflow-hidden border border-blue-300 shadow-xs shrink-0 bg-white">
+                <img src="/chatbot.gif" alt="Legal Advisor" className="w-full h-full object-cover" />
+              </div>
+              <div>
+                <h4 className="text-sm sm:text-base font-bold text-slate-900">
+                  Have questions about this case?
+                </h4>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Ask follow-up queries, request cross-examination questions, or challenge opposing arguments.
+                </p>
+              </div>
             </div>
-            <button
-              onClick={() => {
-                setActiveResult(null);
-                setQuery(`Follow-up on ${activeResult.title}: `);
-              }}
-              className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-md transition-all cursor-pointer shrink-0"
-            >
-              Ask Follow-up Query
-            </button>
+
+            <div className="flex items-center gap-2 w-full md:w-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveResult(null);
+                  setQuery(`Prepare oral arguments and rebuttal points for ${activeResult.title}: `);
+                  window.scrollTo({ top: 100, behavior: "smooth" });
+                }}
+                className="flex-1 md:flex-none px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer"
+              >
+                Arguments &amp; Rebuttal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveResult(null);
+                  setQuery(`Follow-up query on ${activeResult.title}: `);
+                  window.scrollTo({ top: 100, behavior: "smooth" });
+                }}
+                className="flex-1 md:flex-none px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-600/25 transition-all cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                <span>Ask Follow-up →</span>
+              </button>
+            </div>
           </div>
 
         </div>
