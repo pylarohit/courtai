@@ -3,10 +3,10 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
+import CaseBanner from "@/components/cases/CaseBanner";
 
 export default function CasesPage() {
   const [caseFilter, setCaseFilter] = useState("all"); // "all" | "pending" | "completed"
-  const [caseSearch, setCaseSearch] = useState("");
   const [isAddCaseOpen, setIsAddCaseOpen] = useState(false);
   const [caseSuccessMsg, setCaseSuccessMsg] = useState("");
   const [casesList, setCasesList] = useState([]);
@@ -168,7 +168,6 @@ export default function CasesPage() {
 
       if (error) {
         console.error("Error creating case record in Supabase:", error);
-        // Fallback local update if table is not yet migrated
         const localRecord = {
           id: `CASE-${Date.now()}`,
           clientName: newCase.clientName,
@@ -187,7 +186,6 @@ export default function CasesPage() {
         };
         setCasesList((prev) => [localRecord, ...prev]);
       } else if (data) {
-        // Real-time channel will automatically refresh, but we also update locally immediately
         fetchCases();
       }
 
@@ -337,7 +335,7 @@ export default function CasesPage() {
         }
       }
 
-      // Also update any matching session in advisor_sessions so both tables stay 100% synchronized
+      // Also update any matching session in advisor_sessions
       try {
         await supabase
           .from("advisor_sessions")
@@ -376,45 +374,44 @@ export default function CasesPage() {
   };
 
   // --------------------------------------------------------------------------
-  // 5. FILTER & SEARCH
+  // 5. FILTER
   // --------------------------------------------------------------------------
   const filteredCases = casesList.filter((item) => {
-    const matchesFilter =
-      caseFilter === "all" ? true : item.status === caseFilter;
-    const matchesSearch =
-      (item.clientName || "").toLowerCase().includes(caseSearch.toLowerCase()) ||
-      (item.caseTitle || "").toLowerCase().includes(caseSearch.toLowerCase()) ||
-      (item.caseNumber || "").toLowerCase().includes(caseSearch.toLowerCase()) ||
-      (item.court || "").toLowerCase().includes(caseSearch.toLowerCase());
-    return matchesFilter && matchesSearch;
+    if (caseFilter === "pending") return item.status === "pending";
+    if (caseFilter === "completed") return item.status === "completed";
+    return true;
   });
 
   const pendingCount = casesList.filter((c) => c.status === "pending").length;
   const completedCount = casesList.filter((c) => c.status === "completed").length;
 
+  const getCategoryStyle = (cat = "") => {
+    const c = cat.toLowerCase();
+    if (c.includes("criminal") || c.includes("bail")) {
+      return "bg-rose-50 text-rose-700 border-rose-200/70";
+    }
+    if (c.includes("civil") || c.includes("suit")) {
+      return "bg-purple-50 text-purple-700 border-purple-200/70";
+    }
+    if (c.includes("commercial") || c.includes("arbitration") || c.includes("trade")) {
+      return "bg-blue-50 text-blue-700 border-blue-200/70";
+    }
+    if (c.includes("constitutional") || c.includes("writ")) {
+      return "bg-amber-50 text-amber-700 border-amber-200/70";
+    }
+    if (c.includes("matrimonial") || c.includes("family")) {
+      return "bg-pink-50 text-pink-700 border-pink-200/70";
+    }
+    return "bg-indigo-50 text-indigo-700 border-indigo-200/70";
+  };
+
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
+    <div className="max-w-7xl mx-auto space-y-6">
       
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
-            Client Case Records
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Real-time case tracking synchronized with Supabase. Manage pending and completed matters.
-          </p>
-        </div>
-        
-        <div className="flex items-center gap-2.5">
-          <button
-            onClick={() => setIsAddCaseOpen(true)}
-            className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-md shadow-blue-600/20 transition-all cursor-pointer flex items-center gap-1.5"
-          >
-            <span>+ Add New Case</span>
-          </button>
-        </div>
-      </div>
+      {/* ==================================================================== */}
+      {/* 1. CLARIO-STYLE ADVERTISEMENT HERO BANNER                            */}
+      {/* ==================================================================== */}
+      <CaseBanner onAddCaseClick={() => setIsAddCaseOpen(true)} />
 
       {/* Success Toast */}
       {caseSuccessMsg && (
@@ -432,215 +429,235 @@ export default function CasesPage() {
         </div>
       )}
 
-      {/* Filter Tabs & Search Bar */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        
-        {/* Status Filter Tabs */}
-        <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl">
+      {/* ==================================================================== */}
+      {/* 2. FILTER SECTION ("THEN FILTER ONE")                                */}
+      {/* ==================================================================== */}
+      <div className="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200/90 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {/* Status Tabs */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
           <button
             onClick={() => setCaseFilter("all")}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+            className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
               caseFilter === "all"
-                ? "bg-white text-blue-700 shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
+                ? "bg-blue-600 text-white shadow-xs"
+                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
             }`}
           >
             All Cases ({casesList.length})
           </button>
           <button
             onClick={() => setCaseFilter("pending")}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
+            className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
               caseFilter === "pending"
                 ? "bg-amber-500 text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
+                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
             }`}
           >
-            <span>Pending</span>
-            <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${caseFilter === "pending" ? "bg-amber-600 text-white" : "bg-slate-200 text-slate-700"}`}>
-              {pendingCount}
-            </span>
+            <span className={`w-1.5 h-1.5 rounded-full ${caseFilter === "pending" ? "bg-white" : "bg-amber-500"}`} />
+            <span>Active / Pending ({pendingCount})</span>
           </button>
           <button
             onClick={() => setCaseFilter("completed")}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
+            className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
               caseFilter === "completed"
                 ? "bg-emerald-600 text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
+                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
             }`}
           >
-            <span>Completed</span>
-            <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${caseFilter === "completed" ? "bg-emerald-700 text-white" : "bg-slate-200 text-slate-700"}`}>
-              {completedCount}
-            </span>
+            <span className={`w-1.5 h-1.5 rounded-full ${caseFilter === "completed" ? "bg-white" : "bg-emerald-500"}`} />
+            <span>Completed / Disposed ({completedCount})</span>
           </button>
         </div>
 
-        {/* Live Search Input */}
-        <div className="relative flex-1 max-w-md">
-          <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs">
-            🔍
-          </span>
-          <input
-            type="text"
-            value={caseSearch}
-            onChange={(e) => setCaseSearch(e.target.value)}
-            placeholder="Search by client name, case number, or title..."
-            className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-blue-500 focus:bg-white transition-all"
-          />
-          {caseSearch && (
-            <button
-              onClick={() => setCaseSearch("")}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-bold cursor-pointer"
-            >
-              ✕
-            </button>
-          )}
-        </div>
+        {/* Quick Add Button */}
+        <button
+          onClick={() => setIsAddCaseOpen(true)}
+          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-md shadow-blue-600/20 transition-all cursor-pointer flex items-center gap-1.5 self-start sm:self-auto shrink-0"
+        >
+          <span>+ Add New Case</span>
+        </button>
       </div>
 
-      {/* Cases Grid / Table */}
+      {/* ==================================================================== */}
+      {/* 3. CASE RECORDS CARDS ("AND THEN CASES CARDS")                        */}
+      {/* ==================================================================== */}
       {isLoading ? (
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-12 text-center space-y-3">
+        <div className="bg-white rounded-3xl border border-slate-200/90 p-14 text-center space-y-3 shadow-xs">
           <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
           <p className="text-xs text-slate-500 font-medium">Loading real-time case records from Supabase...</p>
         </div>
       ) : filteredCases.length === 0 ? (
-        <div className="bg-white rounded-3xl border border-slate-200/90 p-12 text-center space-y-4">
+        <div className="bg-white rounded-3xl border border-slate-200/90 p-14 text-center space-y-4 shadow-xs">
           <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center text-2xl mx-auto">
             📁
           </div>
           <div className="space-y-1">
             <h4 className="text-base font-bold text-slate-800">No case records found</h4>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              {caseSearch
-                ? `No client cases match "${caseSearch}". Try another search term.`
+              {caseFilter !== "all"
+                ? `No ${caseFilter} case records found.`
                 : "You don't have any case records stored in Supabase yet. Click '+ Add New Case' to create your first client dossier."}
             </p>
           </div>
-          <button
-            onClick={() => setIsAddCaseOpen(true)}
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
-          >
-            <span>+ Add New Case</span>
-          </button>
+          {caseFilter !== "all" ? (
+            <button
+              onClick={() => setCaseFilter("all")}
+              className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-all cursor-pointer"
+            >
+              Show All Cases
+            </button>
+          ) : (
+            <button
+              onClick={() => setIsAddCaseOpen(true)}
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
+            >
+              <span>+ Add New Case</span>
+            </button>
+          )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4">
-          {filteredCases.map((c) => (
-            <div
-              key={c.id}
-              className="bg-white rounded-2xl border border-slate-200/90 hover:border-blue-300 p-5 shadow-xs hover:shadow-md transition-all space-y-4"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-slate-100">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 font-bold flex items-center justify-center text-sm shrink-0 border border-blue-100">
-                    {c.clientName.charAt(0)}
-                  </div>
-                  <div>
-                    <h3 className="text-base font-bold text-slate-900 tracking-tight">
-                      {c.clientName}
-                    </h3>
-                    <p className="text-xs text-slate-500 font-medium flex items-center gap-1 mt-0.5">
-                      <span>📞 Phone:</span>
-                      <span>
-                        {c.clientPhone && c.clientPhone !== "Not Provided" ? (
-                          <strong className="text-slate-800 font-mono">{c.clientPhone}</strong>
-                        ) : (
-                          <span className="text-slate-400 italic">None recorded (Click Edit to add)</span>
-                        )}
-                      </span>
-                    </p>
-                    <p className="text-xs font-semibold text-blue-600 mt-0.5">
-                      {c.caseTitle}
-                    </p>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+          {filteredCases.map((c) => {
+            const catClass = getCategoryStyle(c.category);
+            return (
+              <div
+                key={c.id}
+                className="bg-white rounded-3xl border border-slate-200/80 hover:border-blue-300 p-5 shadow-xs hover:shadow-lg transition-all duration-300 flex flex-col justify-between space-y-3.5 group"
+              >
+                {/* Card Top: Category Pill + Date / Status */}
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                  <span
+                    className={`text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full border shadow-2xs truncate max-w-[170px] ${catClass}`}
+                  >
+                    {c.category || "General Matter"}
+                  </span>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-[11px] text-slate-400 font-medium">
+                      {c.filingDate || "Active"}
+                    </span>
+                    <button
+                      onClick={() => handleToggleStatus(c.id, c.status)}
+                      title="Click to toggle status"
+                      className={`px-2 py-0.5 rounded-full text-[9px] font-bold tracking-wide uppercase flex items-center gap-1 transition-transform hover:scale-105 cursor-pointer ${
+                        c.status === "completed"
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                          : "bg-amber-50 text-amber-700 border border-amber-200"
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${c.status === "completed" ? "bg-emerald-500" : "bg-amber-500 animate-pulse"}`} />
+                      <span>{c.status}</span>
+                    </button>
                   </div>
                 </div>
 
-                {/* Status Badge & Action Controls */}
-                <div className="flex items-center gap-2 self-start sm:self-center flex-wrap">
-                  {/* View Case Chat Button */}
+                {/* Case Title & Client Header */}
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200/60 font-mono truncate max-w-[160px]">
+                      {c.caseNumber}
+                    </span>
+                    <span className="text-[11px] text-slate-600 font-medium truncate">
+                      Client: <strong className="text-slate-900">{c.clientName}</strong>
+                    </span>
+                  </div>
+
+                  {c.clientPhone && c.clientPhone !== "Not Provided" && (
+                    <p className="text-[11px] text-slate-500 truncate">
+                      📞 {c.clientPhone}
+                    </p>
+                  )}
+
+                  <h3 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight leading-snug group-hover:text-blue-600 transition-colors line-clamp-2">
+                    {c.caseTitle}
+                  </h3>
+                </div>
+
+                {/* Details Grid (Court, Bench, Next Hearing, Stage) */}
+                <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50/80 p-3 rounded-2xl border border-slate-100">
+                  <div>
+                    <span className="text-[9px] text-slate-400 font-bold uppercase block">
+                      Court / Forum
+                    </span>
+                    <span className="font-semibold text-slate-800 block truncate mt-0.5 text-[11px]" title={c.court}>
+                      {c.court}
+                    </span>
+                  </div>
+
+                  <div>
+                    <span className="text-[9px] text-slate-400 font-bold uppercase block">
+                      Presiding Bench
+                    </span>
+                    <span className="font-semibold text-slate-800 block truncate mt-0.5 text-[11px]" title={c.bench}>
+                      {c.bench}
+                    </span>
+                  </div>
+
+                  <div>
+                    <span className="text-[9px] text-slate-400 font-bold uppercase block">
+                      Next Hearing
+                    </span>
+                    <span
+                      className={`font-bold block truncate mt-0.5 text-[11px] ${
+                        c.status === "completed"
+                          ? "text-slate-400"
+                          : "text-blue-600 flex items-center gap-1"
+                      }`}
+                    >
+                      {c.status !== "completed" && <span>📅</span>}
+                      <span>{c.nextHearing}</span>
+                    </span>
+                  </div>
+
+                  <div>
+                    <span className="text-[9px] text-slate-400 font-bold uppercase block">
+                      Stage
+                    </span>
+                    <span className="font-semibold text-slate-700 block truncate mt-0.5 text-[11px]" title={c.stage}>
+                      {c.stage}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Card Actions Footer */}
+                <div className="flex items-center justify-between pt-1 gap-2 border-t border-slate-100 text-xs">
+                  <div className="flex items-center gap-1">
+                    {/* Edit Button */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingCase({ ...c });
+                        setIsEditModalOpen(true);
+                      }}
+                      title="Edit case details"
+                      className="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold transition-colors flex items-center gap-1 cursor-pointer text-xs"
+                    >
+                      <span>✏️</span>
+                      <span>Edit</span>
+                    </button>
+
+                    {/* Delete Button */}
+                    <button
+                      onClick={() => handleDeleteCase(c.id, c.clientName)}
+                      title="Delete case record"
+                      className="w-7 h-7 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition-colors cursor-pointer text-xs"
+                    >
+                      🗑️
+                    </button>
+                  </div>
+
+                  {/* Open Case Chat Button */}
                   <Link
                     href={`/main/advisor?caseNumber=${encodeURIComponent(c.caseNumber)}&title=${encodeURIComponent(c.caseTitle)}&caseId=${encodeURIComponent(c.id)}`}
-                    className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs transition-colors flex items-center gap-1.5 border border-blue-200/70 shadow-2xs"
-                    title="Open Case Chat & Legal Intelligence in Advisor"
+                    className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs transition-all flex items-center gap-1 shadow-xs cursor-pointer shrink-0"
                   >
-                    <span>💬</span>
-                    <span>View Case</span>
+                    <span>💬 View Case</span>
+                    <span>→</span>
                   </Link>
-
-                  {/* Edit Case Button */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingCase({ ...c });
-                      setIsEditModalOpen(true);
-                    }}
-                    title="Edit case details"
-                    className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors flex items-center gap-1 border border-slate-200 cursor-pointer"
-                  >
-                    <span>✏️</span>
-                    <span>Edit</span>
-                  </button>
-
-                  <button
-                    onClick={() => handleToggleStatus(c.id, c.status)}
-                    title="Click to toggle status"
-                    className={`px-3 py-1 rounded-full text-[11px] font-bold tracking-wide uppercase flex items-center gap-1.5 transition-transform hover:scale-105 cursor-pointer ${
-                      c.status === "completed"
-                        ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
-                        : "bg-amber-100 text-amber-800 border border-amber-300"
-                    }`}
-                  >
-                    <span className={`w-1.5 h-1.5 rounded-full ${c.status === "completed" ? "bg-emerald-600" : "bg-amber-600 animate-pulse"}`} />
-                    <span>{c.status}</span>
-                  </button>
-
-                  <button
-                    onClick={() => handleDeleteCase(c.id, c.clientName)}
-                    title="Delete case record"
-                    className="w-8 h-8 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition-colors cursor-pointer text-xs"
-                  >
-                    🗑️
-                  </button>
                 </div>
               </div>
-
-              {/* Details grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-slate-50/70 p-3.5 rounded-xl border border-slate-100">
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-bold">Case Number</span>
-                  <span className="font-semibold text-slate-800 font-mono">{c.caseNumber}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-bold">Court / Forum</span>
-                  <span className="font-semibold text-slate-800">{c.court}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-bold">Category</span>
-                  <span className="font-semibold text-slate-800">{c.category}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-bold">Next Hearing</span>
-                  <span className={`font-semibold ${c.status === "completed" ? "text-slate-500" : "text-blue-600"}`}>
-                    {c.nextHearing}
-                  </span>
-                </div>
-              </div>
-
-              {/* Bench & Stage */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between text-xs text-slate-600 gap-2 pt-1">
-                <div>
-                  <span className="font-medium text-slate-400">Stage: </span>
-                  <span className="font-semibold text-slate-700">{c.stage}</span>
-                </div>
-                {c.summary && (
-                  <p className="text-[11px] text-slate-500 italic max-w-md truncate">
-                    &ldquo;{c.summary}&rdquo;
-                  </p>
-                )}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

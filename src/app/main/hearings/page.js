@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
+import CourtCalendar from "@/components/hearings/CourtCalendar";
 
 export default function HearingsPage() {
   const [hearings, setHearings] = useState([]);
@@ -11,6 +12,7 @@ export default function HearingsPage() {
   const [successMsg, setSuccessMsg] = useState("");
   const [filterPeriod, setFilterPeriod] = useState("all"); // "all" | "upcoming" | "this-month"
   const [searchQuery, setSearchQuery] = useState("");
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState(null);
 
   const [newHearing, setNewHearing] = useState({
     caseTitle: "",
@@ -127,7 +129,6 @@ export default function HearingsPage() {
 
         const caseKey = (c.case_number || c.case_title || "").trim().toLowerCase();
         if (seenCases.has(caseKey)) {
-          // If already in seenCases, update client_phone or other fields if missing
           const existing = combined.find(
             (h) =>
               (h.caseNumber && h.caseNumber.trim().toLowerCase() === caseKey) ||
@@ -271,7 +272,6 @@ export default function HearingsPage() {
 
       if (error) {
         console.error("Error creating hearing in Supabase:", error);
-        // Fallback local update
         const localRecord = {
           id: `H-${Date.now()}`,
           caseTitle: newHearing.caseTitle,
@@ -350,8 +350,11 @@ export default function HearingsPage() {
     }
   };
 
-  // Filter hearings by period and search query
+  // --------------------------------------------------------------------------
+  // 4. FILTERING LOGIC
+  // --------------------------------------------------------------------------
   const filteredHearings = hearings.filter((h) => {
+    // 1. Text Search Filter
     const q = searchQuery.toLowerCase().trim();
     const matchesSearch =
       !q ||
@@ -363,6 +366,19 @@ export default function HearingsPage() {
 
     if (!matchesSearch) return false;
 
+    // 2. Specific Date Selected on Calendar Filter
+    if (selectedCalendarDate) {
+      if (!h.rawDate) return false;
+      const hDate = new Date(h.rawDate);
+      if (isNaN(hDate.getTime())) return false;
+      return (
+        hDate.getDate() === selectedCalendarDate.getDate() &&
+        hDate.getMonth() === selectedCalendarDate.getMonth() &&
+        hDate.getFullYear() === selectedCalendarDate.getFullYear()
+      );
+    }
+
+    // 3. Period Tabs Filter
     if (filterPeriod === "this-month") {
       const now = new Date();
       const hDate = new Date(h.rawDate);
@@ -400,13 +416,20 @@ export default function HearingsPage() {
     );
   }).length;
 
-  // Find most urgent or next upcoming hearing
   const urgentHearing = filteredHearings.find((h) => h.urgent);
 
+  const formattedSelectedDate = selectedCalendarDate
+    ? selectedCalendarDate.toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      })
+    : null;
+
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <div className="max-w-7xl mx-auto space-y-6">
       
-      {/* Header */}
+      {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-2xl font-bold text-slate-900 tracking-tight">Upcoming Court Hearings</h2>
@@ -471,210 +494,305 @@ export default function HearingsPage() {
         </div>
       )}
 
-      {/* Hearings Schedule List & Controls */}
-      <div className="space-y-4">
-        {/* Controls Bar: Search & Filter Tabs */}
-        <div className="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200/90 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
-          {/* Filter Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
-            <button
-              onClick={() => setFilterPeriod("all")}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                filterPeriod === "all"
-                  ? "bg-blue-600 text-white shadow-xs"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-              }`}
-            >
-              All Hearings ({hearings.length})
-            </button>
-            <button
-              onClick={() => setFilterPeriod("upcoming")}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                filterPeriod === "upcoming"
-                  ? "bg-blue-600 text-white shadow-xs"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-              }`}
-            >
-              Upcoming ({upcomingCount})
-            </button>
-            <button
-              onClick={() => setFilterPeriod("this-month")}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                filterPeriod === "this-month"
-                  ? "bg-blue-600 text-white shadow-xs"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-              }`}
-            >
-              This Month ({thisMonthCount})
-            </button>
-          </div>
+      {/* ==================================================================== */}
+      {/* 2-COLUMN LAYOUT: MAIN CALENDAR (LEFT) & CAUSE LIST (RIGHT)           */}
+      {/* ==================================================================== */}
+      <div className="flex flex-col lg:flex-row gap-6 items-start">
+        
+        {/* MAIN / LEFT COLUMN: Court Calendar */}
+        <div className="flex-1 w-full min-w-0 space-y-4">
+          <CourtCalendar
+            hearings={hearings}
+            selectedDate={selectedCalendarDate}
+            onSelectDate={(date) => {
+              setSelectedCalendarDate(date);
+            }}
+            onClearDate={() => {
+              setSelectedCalendarDate(null);
+            }}
+          />
 
-          {/* Search Input */}
-          <div className="relative min-w-[220px] sm:w-72">
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search case, number, client..."
-              className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-blue-500 transition-all placeholder:text-slate-400"
-            />
-            <span className="absolute left-2.5 top-2 text-slate-400 text-xs">🔍</span>
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery("")}
-                className="absolute right-2.5 top-1.5 text-slate-400 hover:text-slate-600 text-xs font-bold"
-              >
-                ✕
-              </button>
-            )}
+          {/* Quick Summary Bar below Calendar */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs">
+              <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
+                Total Cause List
+              </span>
+              <div className="flex items-baseline justify-between mt-1">
+                <span className="text-xl font-bold text-slate-900">{hearings.length}</span>
+                <span className="text-xs text-blue-600 font-medium">Logged cases</span>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs">
+              <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
+                Hearings This Month
+              </span>
+              <div className="flex items-baseline justify-between mt-1">
+                <span className="text-xl font-bold text-slate-900">{thisMonthCount}</span>
+                <span className="text-xs text-emerald-600 font-medium">Active month</span>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs">
+              <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
+                Upcoming Pending
+              </span>
+              <div className="flex items-baseline justify-between mt-1">
+                <span className="text-xl font-bold text-slate-900">{upcomingCount}</span>
+                <span className="text-xs text-indigo-600 font-medium">To be heard</span>
+              </div>
+            </div>
           </div>
         </div>
 
-        {/* Schedule List */}
-        {isLoading ? (
-          <div className="bg-white rounded-3xl border border-slate-200/90 p-12 text-center space-y-3">
-            <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
-            <p className="text-xs text-slate-500 font-medium">Loading court hearings from Supabase...</p>
-          </div>
-        ) : filteredHearings.length === 0 ? (
-          <div className="bg-white rounded-3xl border border-slate-200/90 p-12 text-center space-y-4">
-            <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center text-2xl mx-auto">
-              📅
+        {/* RIGHT COLUMN: Cause List & Filters */}
+        <div className="w-full lg:w-[450px] xl:w-[480px] shrink-0 space-y-4">
+          
+          {/* Controls Bar: Search & Filter Tabs */}
+          <div className="bg-white rounded-3xl p-4 border border-slate-200/90 shadow-xs space-y-3">
+            
+            {/* Search Input */}
+            <div className="relative w-full">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search case, number, client..."
+                className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-blue-500 transition-all placeholder:text-slate-400"
+              />
+              <span className="absolute left-2.5 top-2.5 text-slate-400 text-xs">🔍</span>
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600 text-xs font-bold"
+                >
+                  ✕
+                </button>
+              )}
             </div>
-            <div className="space-y-1">
-              <h4 className="text-base font-bold text-slate-800">
-                {searchQuery || filterPeriod !== "all" ? "No hearings match your filter" : "No scheduled hearings"}
-              </h4>
-              <p className="text-xs text-slate-500 max-w-md mx-auto">
-                {searchQuery || filterPeriod !== "all"
-                  ? "Try resetting your search query or selecting 'All Hearings' tab."
-                  : "You have no upcoming court hearings logged. Cases added or updated in Advisor and Case Records with hearing dates will automatically display here."}
-              </p>
-            </div>
-            {searchQuery || filterPeriod !== "all" ? (
+
+            {/* Filter Period Tabs */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
               <button
                 onClick={() => {
-                  setSearchQuery("");
                   setFilterPeriod("all");
+                  setSelectedCalendarDate(null);
                 }}
-                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-all cursor-pointer inline-flex items-center gap-1.5"
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                  filterPeriod === "all" && !selectedCalendarDate
+                    ? "bg-blue-600 text-white shadow-xs"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
               >
-                Clear Filters
+                All Hearings ({hearings.length})
               </button>
-            ) : (
               <button
-                onClick={() => setIsAddHearingOpen(true)}
-                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
+                onClick={() => {
+                  setFilterPeriod("upcoming");
+                  setSelectedCalendarDate(null);
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                  filterPeriod === "upcoming" && !selectedCalendarDate
+                    ? "bg-blue-600 text-white shadow-xs"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
               >
-                <span>+ Schedule Hearing</span>
+                Upcoming ({upcomingCount})
               </button>
+              <button
+                onClick={() => {
+                  setFilterPeriod("this-month");
+                  setSelectedCalendarDate(null);
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                  filterPeriod === "this-month" && !selectedCalendarDate
+                    ? "bg-blue-600 text-white shadow-xs"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                This Month ({thisMonthCount})
+              </button>
+            </div>
+
+            {/* Active Date Banner if selected on calendar */}
+            {selectedCalendarDate && (
+              <div className="pt-1 flex items-center justify-between text-xs bg-blue-50/70 border border-blue-200/80 rounded-xl px-3 py-1.5 text-blue-900">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <span>📅</span>
+                  <span>Filtered: {formattedSelectedDate} ({filteredHearings.length})</span>
+                </span>
+                <button
+                  onClick={() => setSelectedCalendarDate(null)}
+                  className="text-blue-700 hover:text-blue-900 font-bold text-xs cursor-pointer ml-2"
+                >
+                  Show all
+                </button>
+              </div>
             )}
           </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-4">
-            {filteredHearings.map((h) => (
-              <div
-                key={h.id}
-                className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-xs hover:border-blue-300 transition-all space-y-4"
-              >
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-100 pb-3.5">
-                  <div className="flex items-start gap-3.5">
-                    {/* Calendar Date Badge */}
-                    <div className="flex flex-col items-center justify-center w-14 h-16 rounded-2xl bg-gradient-to-b from-blue-50 to-indigo-50 border border-blue-200/80 text-blue-700 shrink-0 text-center shadow-xs">
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-600 leading-tight">
-                        {h.monthStr}
-                      </span>
-                      <span className="text-xl font-black text-slate-900 leading-none my-0.5">
-                        {h.dayNum}
-                      </span>
-                      <span className="text-[9px] text-slate-500 font-semibold leading-tight">
-                        {h.yearNum}
-                      </span>
-                    </div>
 
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-bold text-blue-600 bg-blue-50 px-2.5 py-0.5 rounded-full">
-                          {h.caseNumber}
+          {/* Schedule List */}
+          {isLoading ? (
+            <div className="bg-white rounded-3xl border border-slate-200/90 p-10 text-center space-y-3">
+              <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
+              <p className="text-xs text-slate-500 font-medium">Loading court hearings from Supabase...</p>
+            </div>
+          ) : filteredHearings.length === 0 ? (
+            <div className="bg-white rounded-3xl border border-slate-200/90 p-8 text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center text-xl mx-auto">
+                📅
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-sm font-bold text-slate-800">
+                  {selectedCalendarDate
+                    ? `No hearings on ${formattedSelectedDate}`
+                    : searchQuery || filterPeriod !== "all"
+                    ? "No hearings match your filter"
+                    : "No scheduled hearings"}
+                </h4>
+                <p className="text-xs text-slate-500 max-w-xs mx-auto">
+                  {selectedCalendarDate
+                    ? "Click another date on the calendar or click 'Show all dates'."
+                    : searchQuery || filterPeriod !== "all"
+                    ? "Try resetting your search query or selecting 'All Hearings' tab."
+                    : "You have no upcoming court hearings logged."}
+                </p>
+              </div>
+              {selectedCalendarDate ? (
+                <button
+                  onClick={() => setSelectedCalendarDate(null)}
+                  className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-all cursor-pointer"
+                >
+                  Show All Dates
+                </button>
+              ) : searchQuery || filterPeriod !== "all" ? (
+                <button
+                  onClick={() => {
+                    setSearchQuery("");
+                    setFilterPeriod("all");
+                  }}
+                  className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-all cursor-pointer"
+                >
+                  Clear Filters
+                </button>
+              ) : (
+                <button
+                  onClick={() => setIsAddHearingOpen(true)}
+                  className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer shadow-xs"
+                >
+                  <span>+ Schedule Hearing</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredHearings.map((h) => (
+                <div
+                  key={h.id}
+                  className="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200/80 shadow-xs hover:border-blue-300 transition-all space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      {/* Calendar Date Badge */}
+                      <div className="flex flex-col items-center justify-center w-12 h-14 rounded-2xl bg-gradient-to-b from-blue-50 to-indigo-50 border border-blue-200/80 text-blue-700 shrink-0 text-center shadow-xs">
+                        <span className="text-[9px] font-extrabold uppercase tracking-wider text-blue-600 leading-tight">
+                          {h.monthStr}
                         </span>
-                        <span className="text-xs text-slate-600 font-medium">
+                        <span className="text-lg font-black text-slate-900 leading-none my-0.5">
+                          {h.dayNum}
+                        </span>
+                        <span className="text-[8px] text-slate-500 font-semibold leading-tight">
+                          {h.yearNum}
+                        </span>
+                      </div>
+
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full truncate max-w-[190px]">
+                            {h.caseNumber}
+                          </span>
+                          {h.source === "case_records" && (
+                            <span className="text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/60 px-1.5 py-0.5 rounded-full">
+                              📁 Case Records
+                            </span>
+                          )}
+                          {h.urgent && (
+                            <span className="text-[10px] bg-rose-100 text-rose-700 font-bold px-1.5 py-0.5 rounded uppercase">
+                              Urgent
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-600 font-medium truncate">
                           Client: <strong>{h.clientName}</strong>
                           {h.clientPhone && (
                             <span className="text-slate-500 font-normal ml-1">📞 {h.clientPhone}</span>
                           )}
-                        </span>
-                        {h.source === "case_records" && (
-                          <span className="text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/60 px-2 py-0.5 rounded-full">
-                            📁 Case Records
-                          </span>
-                        )}
-                        {h.urgent && (
-                          <span className="text-[10px] bg-rose-100 text-rose-700 font-bold px-2 py-0.5 rounded uppercase">
-                            Urgent
-                          </span>
-                        )}
+                        </div>
+                        <h4 className="text-sm font-bold text-slate-900 leading-snug">
+                          {h.caseTitle}
+                        </h4>
                       </div>
-                      <h4 className="text-base font-bold text-slate-900">
-                        {h.caseTitle}
-                      </h4>
+                    </div>
+
+                    <div className="flex flex-col items-end shrink-0">
+                      <div className="text-right">
+                        <span className="text-[11px] font-bold text-slate-900 block bg-slate-100 px-2.5 py-0.5 rounded-lg whitespace-nowrap">
+                          {h.time}
+                        </span>
+                        <span className="text-[10px] text-slate-500 mt-0.5 block whitespace-nowrap truncate max-w-[130px]">
+                          {h.itemNo}
+                        </span>
+                      </div>
+                      <button
+                        onClick={() => handleDeleteHearing(h.id, h.caseTitle, h.source)}
+                        title="Remove hearing"
+                        className="w-6 h-6 mt-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition-colors cursor-pointer text-xs"
+                      >
+                        🗑️
+                      </button>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 self-end sm:self-start">
-                    <div className="text-right">
-                      <span className="text-xs font-bold text-slate-900 block bg-slate-100 px-3 py-1 rounded-xl">
-                        {h.time}
-                      </span>
-                      <span className="text-[11px] text-slate-500 mt-1 block">
-                        {h.itemNo}
-                      </span>
+                  {/* 3 Detail Blocks */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                      <span className="text-[9px] text-slate-400 font-bold uppercase block">Court & Room</span>
+                      <span className="font-bold text-slate-800 mt-0.5 block truncate text-[11px]">{h.court}</span>
+                      <span className="text-slate-500 text-[10px] block truncate">{h.courtroom}</span>
                     </div>
-                    <button
-                      onClick={() => handleDeleteHearing(h.id, h.caseTitle, h.source)}
-                      title="Remove hearing"
-                      className="w-8 h-8 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition-colors cursor-pointer text-xs"
+
+                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                      <span className="text-[9px] text-slate-400 font-bold uppercase block">Bench</span>
+                      <span className="font-bold text-slate-800 mt-0.5 block truncate text-[11px]">{h.bench}</span>
+                      <span className="text-slate-500 text-[10px] block truncate">Assigned Division / Court</span>
+                    </div>
+
+                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                      <span className="text-[9px] text-slate-400 font-bold uppercase block">Stage of Hearing</span>
+                      <span className="font-bold text-blue-700 mt-0.5 block truncate text-[11px]">{h.stage}</span>
+                      <span className="text-slate-500 text-[10px] truncate block">{h.citations || "Citations logged"}</span>
+                    </div>
+                  </div>
+
+                  {/* Card Footer */}
+                  <div className="flex items-center justify-between pt-1 text-xs">
+                    <span className="text-[10px] text-slate-400 truncate max-w-[200px]">
+                      ⚖️ Real-time hearing schedule indexed with AI Advisor
+                    </span>
+                    <Link
+                      href={`/main/advisor?caseNumber=${encodeURIComponent(h.caseNumber || "")}&title=${encodeURIComponent(h.caseTitle || "")}`}
+                      className="text-xs font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1 cursor-pointer shrink-0"
                     >
-                      🗑️
-                    </button>
+                      <span>💬 View Case Chat & Brief</span>
+                      <span>→</span>
+                    </Link>
                   </div>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                  <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100">
-                    <span className="text-[10px] text-slate-400 font-bold uppercase block">Court & Room</span>
-                    <span className="font-bold text-slate-800 mt-0.5 block">{h.court}</span>
-                    <span className="text-slate-500 text-[11px]">{h.courtroom}</span>
-                  </div>
-
-                  <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100">
-                    <span className="text-[10px] text-slate-400 font-bold uppercase block">Bench</span>
-                    <span className="font-bold text-slate-800 mt-0.5 block">{h.bench}</span>
-                    <span className="text-slate-500 text-[11px]">Assigned Division / Court</span>
-                  </div>
-
-                  <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100">
-                    <span className="text-[10px] text-slate-400 font-bold uppercase block">Stage of Hearing</span>
-                    <span className="font-bold text-blue-700 mt-0.5 block">{h.stage}</span>
-                    <span className="text-slate-500 text-[11px] truncate block">{h.citations || "Citations logged"}</span>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-[11px] text-slate-400">
-                    ⚖️ Real-time hearing schedule indexed with AI Advisor
-                  </span>
-                  <Link
-                    href={`/main/advisor?caseNumber=${encodeURIComponent(h.caseNumber || "")}&title=${encodeURIComponent(h.caseTitle || "")}`}
-                    className="text-xs font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1 cursor-pointer"
-                  >
-                    <span>💬 View Case Chat & Brief</span>
-                    <span>→</span>
-                  </Link>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* ==================================================================== */}
