@@ -12,7 +12,6 @@ export default function MainLayout({ children }) {
 
   const [user, setUser] = useState(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [caseCount, setCaseCount] = useState(0);
 
   // Authentication & session detection + real-time case count
@@ -94,7 +93,6 @@ export default function MainLayout({ children }) {
     if (pathname.includes("/advisor")) return "Legal Advisor Chat";
     if (pathname.includes("/cases")) return "Client Case Records";
     if (pathname.includes("/hearings")) return "Upcoming Court Hearings";
-    if (pathname.includes("/library")) return "Judgment Library";
     if (pathname.includes("/profile")) return "Lawyer Profile";
     return "Overview";
   };
@@ -314,46 +312,12 @@ export default function MainLayout({ children }) {
             </div>
           </div>
 
-          {/* Right: Notification Bell & Profile Avatar */}
-          <div className="flex items-center gap-3.5 sm:gap-4 relative">
-            
-            {/* Notification Bell with Red Badge "1" */}
-            <div className="relative">
-              <button
-                onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
-                className="p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors relative cursor-pointer"
-              >
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
-                </svg>
-                <span className="absolute 1.5 top-1.5 right-1.5 w-4 h-4 bg-rose-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center ring-2 ring-white">
-                  1
-                </span>
-              </button>
-
-              {/* Notification Dropdown */}
-              {isNotificationsOpen && (
-                <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-xl border border-slate-100 p-4 z-50">
-                  <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                    <h4 className="text-xs font-bold text-slate-800">Notifications</h4>
-                    <span className="text-[10px] text-blue-600 font-semibold cursor-pointer">Mark all as read</span>
-                  </div>
-                  <div className="mt-3 space-y-2">
-                    <div className="p-2.5 rounded-xl bg-blue-50/60 border border-blue-100/80">
-                      <p className="text-xs font-semibold text-blue-900">Hearing Scheduled Tomorrow</p>
-                      <p className="text-[11px] text-slate-600 mt-0.5">High Court Bench 4: Case #CRL-4921/2026 at 10:30 AM.</p>
-                      <span className="text-[9px] text-blue-500 font-medium mt-1 block">2 hours ago</span>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* User Profile Avatar */}
+          {/* Right: Profile Avatar */}
+          <div className="flex items-center gap-3.5 sm:gap-4 shrink-0">
             <Link
               href="/main/profile"
               title="View Lawyer Profile"
-              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-slate-900 border-2 border-slate-200 text-white flex items-center justify-center font-bold text-xs select-none shadow-xs hover:ring-2 hover:ring-blue-500 transition-all cursor-pointer"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-slate-900 border-2 border-slate-200 text-white flex items-center justify-center font-bold text-xs select-none shadow-2xs hover:ring-2 hover:ring-blue-500 transition-all cursor-pointer"
             >
               {displayName.charAt(0).toUpperCase()}
             </Link>
@@ -361,7 +325,7 @@ export default function MainLayout({ children }) {
         </header>
 
         {/* Dynamic Nested Content */}
-        <main className="flex-1 overflow-y-auto p-5 sm:p-8 lg:p-10">
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
           {children}
         </main>
       </div>
